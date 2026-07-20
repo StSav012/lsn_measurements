@@ -26,6 +26,7 @@ dependencies = [
     "standard-xdrlib; python_version >= '3.13'",
 ]
 [project.optional-dependencies]
+dev = ['scipy-stubs']
 matplotlib = ['matplotlib']
 formatting = [
     'black',

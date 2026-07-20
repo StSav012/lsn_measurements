@@ -21,6 +21,9 @@ PyMeasure
 
 standard-xdrlib; python_version >= '3.13'
 
+# for ide
+scipy-stubs
+
 # for basic plotting
 matplotlib
 

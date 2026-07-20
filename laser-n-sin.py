@@ -5,6 +5,7 @@ from collections.abc import Callable, Sequence
 from contextlib import nullcontext, suppress
 from datetime import datetime
 from functools import partial
+from importlib.util import find_spec
 from itertools import zip_longest
 from os import PathLike
 from pathlib import Path
@@ -43,6 +44,7 @@ from qtpy.QtWidgets import (
     QStyle,
     QTabWidget,
     QToolButton,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -221,6 +223,9 @@ class GUI(QMainWindow):
         self.check_saving: QCheckBox = QCheckBox(self.tr("Auto save as"), self.saving_box)
         self.path_saving: QLineEdit = QLineEdit(self.saving_box)
         self.button_copy_saving_path: QToolButton = QToolButton(self.saving_box)
+        self.check_saving_averaging: QCheckBox = QCheckBox(self.tr("Auto save w/o averaging as"), self.saving_box)
+        self.path_saving_averaging: QLineEdit = QLineEdit(self.saving_box)
+        self.button_copy_saving_averaging_path: QToolButton = QToolButton(self.saving_box)
 
         self.buttons_box: QDockWidget = QDockWidget(self)
         self.buttons_box.setObjectName("buttons_box")
@@ -230,6 +235,9 @@ class GUI(QMainWindow):
         self.setup_ui_appearance()
         self.load_settings()
         self.setup_actions()
+
+        self.v: F64Array = np.empty((0, 0))
+        self.v_to_average: deque[F64Array] = deque(maxlen=self.spin_averaging.value())
 
     def setup_ui_appearance(self) -> None:
         with nullcontext(self.canvas_dc.getViewBox().getMenu(None)) as menu:
@@ -360,6 +368,12 @@ class GUI(QMainWindow):
                 self.tr("Save &Last Line as…"),
                 partial(self.save_data, all_lines=False),
             ).setShortcut(QKeySequence.StandardKey.SaveAs)
+            if find_spec("h5py") is not None:
+                self.menu_file.addAction(
+                    style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton) if style is not None else QIcon(),
+                    self.tr("Save &Raw Data for the Last Line as…"),
+                    self.save_averaving_data,
+                )
             self.menu_file.addSeparator()
             self.menu_file.addAction(
                 style.standardIcon(QStyle.StandardPixmap.SP_DialogCloseButton) if style is not None else QIcon(),
@@ -423,10 +437,12 @@ class GUI(QMainWindow):
         self.stats_box.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.stats_box.setWindowTitle(self.tr("Statistics"))
 
-        saving_layout: QHBoxLayout = QHBoxLayout()
+        saving_layout: QVBoxLayout = QVBoxLayout()
+        saving_layout_row: QHBoxLayout = QHBoxLayout()
         self.path_saving.setToolTip("""Use following placeholders:
 $source_current
 $source_voltage
+$aux_voltage
 $pulse_width
 $pulse_voltage
 $pulse_period
@@ -436,15 +452,41 @@ $now
 $today
 $time""")
         self.button_copy_saving_path.setText(self.tr("&Copy"))
-        saving_layout.addWidget(self.check_saving, 0)
-        saving_layout.addWidget(self.path_saving, 1)
-        saving_layout.addWidget(self.button_copy_saving_path, 0)
+        saving_layout_row.addWidget(self.check_saving, 0)
+        saving_layout_row.addWidget(self.path_saving, 1)
+        saving_layout_row.addWidget(self.button_copy_saving_path, 0)
+        saving_layout.addLayout(saving_layout_row)
+
+        saving_averaging_layout_row: QHBoxLayout = QHBoxLayout()
+        self.path_saving_averaging.setToolTip("""Use following placeholders:
+$source_current
+$source_voltage
+$aux_voltage
+$pulse_width
+$pulse_voltage
+$pulse_period
+$sample_rate
+$now
+$today
+$time""")
+        self.button_copy_saving_averaging_path.setText(self.tr("&Copy"))
+        saving_averaging_layout_row.addWidget(self.check_saving_averaging, 0)
+        saving_averaging_layout_row.addWidget(self.path_saving_averaging, 1)
+        saving_averaging_layout_row.addWidget(self.button_copy_saving_averaging_path, 0)
+        saving_layout.addLayout(saving_averaging_layout_row)
+
         saving_box_widget: QWidget = QWidget(self.saving_box)
         saving_box_widget.setLayout(saving_layout)
         self.saving_box.setWidget(saving_box_widget)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.saving_box)
         self.saving_box.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.saving_box.setWindowTitle(self.tr("Saving"))
+
+        if find_spec("h5py") is None:
+            self.check_saving_averaging.setChecked(False)
+            self.check_saving_averaging.setEnabled(False)
+            self.path_saving_averaging.setEnabled(False)
+            self.button_copy_saving_averaging_path.setEnabled(False)
 
         buttons_layout: QHBoxLayout = QHBoxLayout()
         buttons_layout.addWidget(self.button_start)
@@ -474,6 +516,7 @@ $time""")
         self.button_start.clicked.connect(self.on_button_start_clicked)
         self.button_stop.clicked.connect(self.on_button_stop_clicked)
         self.button_copy_saving_path.clicked.connect(self.on_button_copy_saving_path_clicked)
+        self.button_copy_saving_averaging_path.clicked.connect(self.on_button_copy_saving_averaging_path_clicked)
 
     def load_settings(self) -> None:
         self.restoreGeometry(self.settings.value("windowGeometry", b""))
@@ -547,6 +590,21 @@ $time""")
                 str,
             ),
         )
+        self.path_saving_averaging.setText(
+            self.settings.value(
+                "savingAveragingTemplateForLaser",
+                os.path.join(
+                    self.settings.value("saveDirectory", "", str),
+                    "bias = $source_current, "
+                    "bias = $source_voltage, "
+                    "pulse width = $pulse_width, "
+                    "pulse height = $pulse_voltage, "
+                    "pulse period = $pulse_period, "
+                    ".hdf5",
+                ),
+                str,
+            ),
+        )
         self.settings.endGroup()
 
     def save_settings(self) -> None:
@@ -575,6 +633,7 @@ $time""")
         self.settings.setValue("genPulseWidth", self.spin_g_pulse_width.value())
 
         self.settings.setValue("savingTemplateForLaser", self.path_saving.text())
+        self.settings.setValue("savingAveragingTemplateForLaser", self.path_saving_averaging.text())
         self.settings.endGroup()
 
         self.settings.sync()
@@ -705,6 +764,72 @@ $time""")
         self.settings.setValue("saveDirectory", str(fn.parent))
         self.settings.endGroup()
 
+    def save_averaving_data(self, fn: str | PathLike[str] = "") -> None:
+        try:
+            import h5py
+        except ImportError:
+            QMessageBox.warning(self, self.tr("Not Supported"), self.tr("The action is unsupported."))
+            return
+
+        if not self.v_to_average:
+            QMessageBox.warning(self, self.tr("No Data"), self.tr("No data to save."))
+            return
+
+        if not fn:
+            self.settings.beginGroup("location")
+            fn, _ = QFileDialog.getSaveFileName(
+                self,
+                self.tr("Save Data"),
+                os.path.join(
+                    self.settings.value("saveDirectory", "", str),
+                    f"bias = {self.spin_source_current.text()}, "
+                    f"bias = {self.spin_source_voltage.text()}, "
+                    f"pulse width = {self.spin_g_pulse_width.text()}, "
+                    f"pulse height = {self.spin_g_voltage.text()}, "
+                    ".hdf5",
+                ),
+                self.tr("HDF5 File (*.hdf5)"),
+            )
+            self.settings.endGroup()
+        elif (
+            Path(fn).exists()
+            and QMessageBox.question(
+                self,
+                self.tr("Confirm Overwrite"),
+                self.tr("File {} already exists. Overwrite?").format(str(fn)),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            == QMessageBox.StandardButton.No
+        ):
+            return
+        if not fn:
+            return
+        fn = Path(fn)
+        if not fn.parent.exists():
+            fn.parent.mkdir(parents=True)
+
+        self.setDisabled(True)
+
+        with h5py.File(fn, "w") as f:
+            time_data: F64Array | None = self.line_dc.getOriginalDataset()[0]
+            if time_data is None:
+                # last resort
+                time_data = np.linspace(
+                    -self.spin_time_span.value() / 2.0,
+                    self.spin_time_span.value() / 2.0,
+                    num=self.v_to_average[0].shape[0],
+                    endpoint=False,
+                    dtype=np.double,
+                )
+            if time_data is not None:
+                f.create_dataset("time", data=time_data)
+            f.create_dataset("voltage", data=np.column_stack(self.v_to_average))
+
+        self.setEnabled(True)
+        self.settings.beginGroup("location")
+        self.settings.setValue("saveDirectory", str(fn.parent))
+        self.settings.endGroup()
+
     @Slot()
     def on_canvas_clear_triggered(self) -> None:
         for line in self.canvas_dc.listDataItems():
@@ -797,24 +922,69 @@ $time""")
         self.spin_g_pulse_width.setEnabled(True)
         self.button_start.setEnabled(True)
 
+    def saving_path(self, now: datetime) -> Path:
+        path_parts: list[str] = list(
+            Path(
+                Template(self.path_saving.text()).safe_substitute(
+                    source_current=self.spin_source_current.text(),
+                    aux_voltage=self.spin_aux_voltage.text(),
+                    source_voltage=self.spin_source_voltage.text(),
+                    pulse_width=self.spin_g_pulse_width.text(),
+                    pulse_voltage=self.spin_g_voltage.text(),
+                    pulse_period=self.spin_time_span.text(),
+                    averaging=self.spin_averaging.text(),
+                    sample_rate=self.spin_sample_rate.text(),
+                    now=now.isoformat().replace(":", "-"),
+                    today=now.date().isoformat(),
+                    time=now.time().isoformat().replace(":", "-"),
+                )
+            ).parts
+        )
+        for i, p in enumerate(path_parts.copy()):
+            if "*" in p or "?" in p:
+                part_variants: list[Path] = list(Path(*path_parts[:i]).glob(p))
+                if not part_variants:
+                    path_parts[i] = p.replace("?", "").replace("*", "")
+                else:
+                    path_parts[i] = part_variants[0].name
+        return Path(*path_parts)
+
+    def saving_averaging_path(self, now: datetime) -> Path:
+        path_parts: list[str] = list(
+            Path(
+                Template(self.path_saving_averaging.text()).safe_substitute(
+                    source_current=self.spin_source_current.text(),
+                    aux_voltage=self.spin_aux_voltage.text(),
+                    source_voltage=self.spin_source_voltage.text(),
+                    pulse_width=self.spin_g_pulse_width.text(),
+                    pulse_voltage=self.spin_g_voltage.text(),
+                    pulse_period=self.spin_time_span.text(),
+                    averaging=self.spin_averaging.text(),
+                    sample_rate=self.spin_sample_rate.text(),
+                    now=now.isoformat().replace(":", "-"),
+                    today=now.date().isoformat(),
+                    time=now.time().isoformat().replace(":", "-"),
+                )
+            ).parts
+        )
+        for i, p in enumerate(path_parts.copy()):
+            if "*" in p or "?" in p:
+                part_variants: list[Path] = list(Path(*path_parts[:i]).glob(p))
+                if not part_variants:
+                    path_parts[i] = p.replace("?", "").replace("*", "")
+                else:
+                    path_parts[i] = part_variants[0].name
+        return Path(*path_parts)
+
     @Slot()
     def on_button_copy_saving_path_clicked(self) -> None:
-        now: datetime = datetime.now()
-        QApplication.clipboard().setText(
-            Template(self.path_saving.text()).safe_substitute(
-                source_current=self.spin_source_current.text(),
-                aux_voltage=self.spin_aux_voltage.text(),
-                source_voltage=self.spin_source_voltage.text(),
-                pulse_width=self.spin_g_pulse_width.text(),
-                pulse_voltage=self.spin_g_voltage.text(),
-                pulse_period=self.spin_time_span.text(),
-                averaging=self.spin_averaging.text(),
-                sample_rate=self.spin_sample_rate.text(),
-                now=now.isoformat().replace(":", "-"),
-                today=now.date().isoformat(),
-                time=now.time().isoformat().replace(":", "-"),
-            )
-        )
+        if (clipboard := QApplication.clipboard()) is not None:
+            clipboard.setText(str(self.saving_path(datetime.now())), QClipboard.Mode.Clipboard)
+
+    @Slot()
+    def on_button_copy_saving_averaging_path_clicked(self) -> None:
+        if (clipboard := QApplication.clipboard()) is not None:
+            clipboard.setText(str(self.saving_averaging_path(datetime.now())), QClipboard.Mode.Clipboard)
 
 
 @final
@@ -829,9 +999,6 @@ class App(GUI):
         self.timer.setInterval(1)
 
         self.measurement: NoiseMeasurement | None = None
-
-        self.v: F64Array = np.empty((0, 0))
-        self.v_to_average: deque[F64Array] = deque(maxlen=self.spin_averaging.value())
 
         self.spin_g_pulse_width.valueChanged.connect(self.on_spin_g_pulse_width_value_changed)
         self.spin_time_span.valueChanged.connect(self.on_spin_time_span_value_changed)
@@ -936,23 +1103,6 @@ class App(GUI):
             self.measurement.stop()
             self.measurement.join()
             self.measurement = None
-        self.v_to_average.clear()
-
-        # dataset: tuple[F64Array, F64Array] | tuple[None, None] = self.line_dc.getOriginalDataset()
-        # if any(_d is None for _d in dataset):
-        #     return
-        # std: float = np.std(dataset[1][: dataset[1].shape[0] // 2], dtype=float)
-        # base: float = np.mean(dataset[1][: dataset[1].shape[0] // 2], dtype=float)
-        # print("base voltage", base, sep=" = ")
-        # print("noise std", std, sep=" = ")
-        # print("amplitude", base - np.min(dataset[1][dataset[1].shape[0] // 2 :]) - 3.0 * std, sep=" = ")
-        # print("3 x noise", 3.0 * std, sep=" = ")
-        # print(
-        #     "area",
-        #     (np.mean(dataset[1][dataset[1].shape[0] // 2 :], dtype=float) - base)
-        #     * (dataset[0][-1] - dataset[0][dataset[1].shape[0] // 2]),
-        #     sep=" = ",
-        # )
 
     @Slot()
     def on_timeout(self) -> None:
@@ -971,37 +1121,11 @@ class App(GUI):
             self.spin_sample_rate.setValue(sample_rate)
             self.spin_sample_rate.blockSignals(False)
             if self._plot():
+                now: datetime = datetime.now()
                 if self.check_saving.isChecked():
-                    now: datetime = datetime.now()
-                    path_parts: list[str] = list(
-                        Path(
-                            Template(self.path_saving.text()).safe_substitute(
-                                source_current=self.spin_source_current.text(),
-                                aux_voltage=self.spin_aux_voltage.text(),
-                                source_voltage=self.spin_source_voltage.text(),
-                                pulse_width=self.spin_g_pulse_width.text(),
-                                pulse_voltage=self.spin_g_voltage.text(),
-                                pulse_period=self.spin_time_span.text(),
-                                averaging=self.spin_averaging.text(),
-                                sample_rate=self.spin_sample_rate.text(),
-                                now=now.isoformat().replace(":", "-"),
-                                today=now.date().isoformat(),
-                                time=now.time().isoformat().replace(":", "-"),
-                            )
-                        ).parts
-                    )
-                    for i, p in enumerate(path_parts.copy()):
-                        if "*" in p or "?" in p:
-                            part_variants: list[Path] = list(Path(*path_parts[:i]).glob(p))
-                            if not part_variants:
-                                path_parts[i] = p.replace("?", "").replace("*", "")
-                            else:
-                                path_parts[i] = part_variants[0].name
-                    path: Path = Path(*path_parts)
-                    self.save_data(
-                        path,
-                        all_lines=False,
-                    )
+                    self.save_data(self.saving_path(now), all_lines=False)
+                if self.check_saving_averaging.isChecked():
+                    self.save_averaving_data(self.saving_averaging_path(now))
                 if self.check_source_current_step.isChecked():
                     if self.measurement is not None:
                         self.measurement.stop()

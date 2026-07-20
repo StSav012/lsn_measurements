@@ -2,7 +2,7 @@ import os.path
 import sys
 from collections import deque
 from collections.abc import Callable, Sequence
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from datetime import datetime
 from functools import partial
 from itertools import zip_longest
@@ -75,7 +75,7 @@ class NoiseMeasurement(Thread):
         delay_after_source_set: float = 0.0,
     ) -> None:
         super().__init__()
-        self.results_queue: Queue[tuple[float, NDArray[np.float64]]] = Queue()
+        self.results_queue: Queue[tuple[float, F64Array]] = Queue()
 
         self.channels: Sequence[PhysicalChannel] = channels
         self.sample_rate: Final[float] = sample_rate
@@ -131,7 +131,7 @@ class NoiseMeasurement(Thread):
                 num_samples: int,
                 _callback_data: object,
             ) -> Literal[0]:
-                data: NDArray[np.float64] = np.empty((number_of_channels, num_samples), dtype=np.float64)
+                data: F64Array = np.empty((number_of_channels, num_samples), dtype=np.float64)
                 with suppress(DaqReadError):
                     adc_stream.read_many_sample(data, num_samples)
                     self.results_queue.put((sample_clock_rate, data))
@@ -170,12 +170,12 @@ class GUI(QMainWindow):
         self.figures: QTabWidget = QTabWidget(self)
 
         self.figure_dc: pg.PlotWidget = pg.PlotWidget(self)
-        self.canvas_dc: pg.PlotItem = self.figure_dc.plotItem
+        self.canvas_dc: pg.PlotItem = self.figure_dc.getPlotItem()
         self.line_dc_without_averaging: pg.PlotDataItem = self.canvas_dc.plot(np.empty(0), pen="gray")
         self.line_dc: pg.PlotDataItem = self.canvas_dc.plot(np.empty(0), pen=color)
 
         self.figure_ac: pg.PlotWidget = pg.PlotWidget(self)
-        self.canvas_ac: pg.PlotItem = self.figure_ac.plotItem
+        self.canvas_ac: pg.PlotItem = self.figure_ac.getPlotItem()
         self.line_ac_without_averaging: pg.PlotDataItem = self.canvas_ac.plot(np.empty(0), pen="gray")
         self.line_ac: pg.PlotDataItem = self.canvas_ac.plot(np.empty(0), pen=color)
 
@@ -232,11 +232,15 @@ class GUI(QMainWindow):
         self.setup_actions()
 
     def setup_ui_appearance(self) -> None:
-        self.canvas_dc.vb.menu.addAction(self.tr("Clea&r"), self.on_canvas_clear_triggered)
-        self.canvas_dc.vb.menu.addAction(self.tr("Copy &Data"), self.copy_data)
+        with nullcontext(self.canvas_dc.getViewBox().getMenu(None)) as menu:
+            if menu is not None:
+                menu.addAction(self.tr("Clea&r"), self.on_canvas_clear_triggered)
+                menu.addAction(self.tr("Copy &Data"), self.copy_data)
 
-        self.canvas_ac.vb.menu.addAction(self.tr("Clea&r"), self.on_canvas_clear_triggered)
-        self.canvas_ac.vb.menu.addAction(self.tr("Copy &Data"), self.copy_data)
+        with nullcontext(self.canvas_ac.getViewBox().getMenu(None)) as menu:
+            if menu is not None:
+                menu.addAction(self.tr("Clea&r"), self.on_canvas_clear_triggered)
+                menu.addAction(self.tr("Copy &Data"), self.copy_data)
 
         self.combo_source_channel.setItems({ch.name: ch for ch in device_dac.ao_physical_chans})
         self.combo_aux_channel.setItems({ch.name: ch for ch in device_dac.ao_physical_chans})
@@ -345,33 +349,32 @@ class GUI(QMainWindow):
         )
         self.canvas_ac.showGrid(x=True, y=True)
 
-        self.menu_file.addAction(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton),
-            self.tr("&Save As…"),
-            partial(self.save_data, all_lines=True),
-            QKeySequence.StandardKey.Save,
-        )
-        self.menu_file.addAction(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton),
-            self.tr("Save Last Line As…"),
-            partial(self.save_data, all_lines=False),
-            QKeySequence.StandardKey.SaveAs,
-        )
-        self.menu_file.addSeparator()
-        self.menu_file.addAction(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_DialogCloseButton),
-            self.tr("&Quit"),
-            lambda: return_none(self.close),
-        )
-        self.menu_view.addAction(self.source_box.toggleViewAction())
-        self.menu_view.addAction(self.parameters_box.toggleViewAction())
-        self.menu_view.addAction(self.saving_box.toggleViewAction())
-        self.menu_view.addAction(self.buttons_box.toggleViewAction())
-        self.menu_help.addAction(
-            self.style().standardIcon(QStyle.StandardPixmap.SP_TitleBarMenuButton),
-            self.tr("About &Qt…"),
-            partial(QMessageBox.aboutQt, self),
-        )
+        with nullcontext(self.style()) as style:
+            self.menu_file.addAction(
+                style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton) if style is not None else QIcon(),
+                self.tr("&Save as…"),
+                partial(self.save_data, all_lines=True),
+            ).setShortcut(QKeySequence.StandardKey.Save)
+            self.menu_file.addAction(
+                style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton) if style is not None else QIcon(),
+                self.tr("Save &Last Line as…"),
+                partial(self.save_data, all_lines=False),
+            ).setShortcut(QKeySequence.StandardKey.SaveAs)
+            self.menu_file.addSeparator()
+            self.menu_file.addAction(
+                style.standardIcon(QStyle.StandardPixmap.SP_DialogCloseButton) if style is not None else QIcon(),
+                self.tr("&Quit"),
+                lambda: return_none(self.close),
+            )
+            self.menu_view.addAction(self.source_box.toggleViewAction())
+            self.menu_view.addAction(self.parameters_box.toggleViewAction())
+            self.menu_view.addAction(self.saving_box.toggleViewAction())
+            self.menu_view.addAction(self.buttons_box.toggleViewAction())
+            self.menu_help.addAction(
+                style.standardIcon(QStyle.StandardPixmap.SP_TitleBarMenuButton) if style is not None else QIcon(),
+                self.tr("About &Qt…"),
+                partial(QMessageBox.aboutQt, self),
+            )
         self.setMenuBar(self.menu_bar)
 
         source_layout: QFormLayout = QFormLayout()
@@ -576,9 +579,10 @@ $time""")
 
         self.settings.sync()
 
-    def closeEvent(self, event: QCloseEvent) -> None:
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         self.save_settings()
-        event.accept()
+        if event is not None:
+            event.accept()
 
     def copy_data(self, *, all_lines: bool = False) -> None:
         dataset: list[F64Array | None]
@@ -598,21 +602,24 @@ $time""")
                 if (_d := line.getOriginalDataset())[1] is not None and line is not self.line_dc_without_averaging
             ]
         else:
-            dataset = next(
-                (
-                    _d
-                    for line in self.canvas_dc.listDataItems()
-                    if (_d := line.getOriginalDataset())[0] is not None
-                    and _d[1] is not None
-                    and line is not self.line_dc_without_averaging
-                ),
-                (None, None),
+            dataset = list(
+                next(
+                    (
+                        _d
+                        for line in self.canvas_dc.listDataItems()
+                        if (_d := line.getOriginalDataset())[0] is not None
+                        and _d[1] is not None
+                        and line is not self.line_dc_without_averaging
+                    ),
+                    (None, None),
+                )
             )
         if not all(_d is None for _d in dataset):
             lines: deque[str] = deque()
             for values in zip_longest(*dataset, fillvalue=""):
                 lines.append("\t".join(map(str, values)))
-            QApplication.clipboard().setText(os.linesep.join(lines), QClipboard.Mode.Clipboard)
+            if (clipboard := QApplication.clipboard()) is not None:
+                clipboard.setText(os.linesep.join(lines), QClipboard.Mode.Clipboard)
         else:
             QMessageBox.warning(
                 self,
@@ -633,7 +640,8 @@ $time""")
                 os.path.join(
                     self.settings.value("saveDirectory", "", str),
                     f"bias = {self.spin_source_current.text()}, "
-                    f"bias = {self.spin_source_voltage.text()}, " * (not all_lines)
+                    f"bias = {self.spin_source_voltage.text()}, "
+                    * (not all_lines)
                     + f"pulse width = {self.spin_g_pulse_width.text()}, "
                     f"pulse height = {self.spin_g_voltage.text()}, "
                     f"averaging = {self.spin_averaging.text()}"
@@ -832,7 +840,7 @@ class App(GUI):
 
         self.spin_g_pulse_width.setMinimum(self.spin_time_span.value() * 1e-5)
 
-    def closeEvent(self, event: QCloseEvent) -> None:
+    def closeEvent(self, event: QCloseEvent | None) -> None:
         self.stop_measurement()
         return super().closeEvent(event)
 

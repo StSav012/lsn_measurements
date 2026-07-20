@@ -15,7 +15,7 @@ dependencies = [
 
     # for communication with hardware
     "netifaces",
-    "requests",
+    "requests>=2.33.0",
     "nidaqmx>=1.0.0",
     "pyserial",
     "PyVISA",

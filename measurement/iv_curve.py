@@ -76,6 +76,9 @@ class IVCurveMeasurement(Process):
 
     def run(self) -> None:
         measure_offsets()
+        voltage_offset: float = offsets[adc_voltage.name]
+        current_offset: float = offsets[adc_current.name]
+
         task_adc: Task
         task_dac: Task
         with Task() as task_dac:
@@ -137,8 +140,8 @@ class IVCurveMeasurement(Process):
                 if np.any(waiting):
                     self.pulse_started = True
                     self.pulse_ended = not waiting[-1]
-                    data[0] -= offsets[adc_current.name]
-                    data[1] -= offsets[adc_voltage.name]
+                    data[0] -= current_offset
+                    data[1] -= voltage_offset
                     data[0] /= self.ballast_resistance
                     data[1] /= self.voltage_gain
                     data[1] -= data[0] * self.resistance_in_series

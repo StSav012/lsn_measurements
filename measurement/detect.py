@@ -128,7 +128,7 @@ class DetectMeasurement(Process):
             self.state_queue.put((self.prior_cycles_count, estimated_cycles_count, self.prior_switches_count))
 
         measure_offsets()
-        self.trigger_voltage += offsets[adc_voltage.name]
+        voltage_offset: float = offsets[adc_voltage.name]
 
         task_adc: Task
         task_dac: Task
@@ -209,7 +209,7 @@ class DetectMeasurement(Process):
                 data: NDArray[np.float64] = np.empty((3, num_samples), dtype=np.float64)
                 adc_stream.read_many_sample(data, num_samples)
                 waiting: NDArray[np.bool_] = data[2] > trigger_trigger
-                data[1] -= self.r_series / self.r * data[0] * self.voltage_gain
+                data[1] -= self.r_series / self.r * data[0] * self.voltage_gain + voltage_offset
                 not_switched: NDArray[np.bool_] = data[1] < self.trigger_voltage
                 if np.any(waiting):
                     self.pulse_started = True

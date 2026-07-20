@@ -134,6 +134,8 @@ class IVNoiseMeasurement(Process):
         self._done.clear()
 
         measure_offsets()
+        voltage_offset: float = offsets[adc_voltage.name]
+        current_offset: float = offsets[adc_current.name]
         task_adc: Task
         task_dac: Task
 
@@ -161,7 +163,7 @@ class IVNoiseMeasurement(Process):
             while not self._done.is_set():
                 data: NDArray[np.float64] = np.empty((number_of_channels, number_of_samples_per_channel))
                 adc_stream.read_many_sample(data, number_of_samples_per_channel)
-                data[1] = (data[1] - offsets[adc_voltage.name]) / self.voltage_gain
-                data[0] = (data[0] - offsets[adc_current.name] - data[1]) / self.ballast_resistance
+                data[1] = (data[1] - voltage_offset) / self.voltage_gain
+                data[0] = (data[0] - current_offset - data[1]) / self.ballast_resistance
                 data[1] -= data[0] * self.resistance_in_series
                 self.results_queue.put((sample_clock_rate, data))

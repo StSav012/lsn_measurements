@@ -117,6 +117,8 @@ class SCDMeasurement(Process):
 
     def run(self) -> None:
         measure_offsets()
+        voltage_offset: float = offsets[adc_voltage.name]
+        current_offset: float = offsets[adc_current.name]
 
         task_adc: Task
         task_dac: Task
@@ -206,13 +208,13 @@ class SCDMeasurement(Process):
                     self.pulse_ended = not increasing_current[-1]
                     if np.isnan(switching_current[-1]):
                         v: NDArray[np.float64] = data[1]
-                        v = (v - offsets[adc_voltage.name]) / self.gain
+                        v = (v - voltage_offset) / self.gain
                         v -= self.r_series / self.r * data[0]
                         _switching_events_count: int
                         if (v[0] < self.trigger_voltage) and (self.trigger_voltage < v[-1]):
                             if not self.ignore_switch:
-                                i: NDArray[np.float64] = (data[0] - v - offsets[adc_current.name]) / self.r
-                                _index: int = cast("int", np.searchsorted(v, self.trigger_voltage))
+                                i: NDArray[np.float64] = (data[0] - v - current_offset) / self.r
+                                _index: int = np.searchsorted(v, self.trigger_voltage).item()
 
                                 _switching_events_count = np.count_nonzero(~np.isnan(switching_current))
                                 switching_current[_switching_events_count] = i[_index]
@@ -232,7 +234,7 @@ class SCDMeasurement(Process):
                         elif not self.switch_registered and v[0] > self.trigger_voltage:
                             if not self.ignore_switch:
                                 _v: np.float64 = v[0]
-                                _i: np.float64 = (data[0, 0] - _v - offsets[adc_current.name]) / self.r
+                                _i: np.float64 = (data[0, 0] - _v - current_offset) / self.r
 
                                 _switching_events_count = np.count_nonzero(~np.isnan(switching_current))
                                 switching_current[_switching_events_count] = _i

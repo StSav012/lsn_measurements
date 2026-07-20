@@ -4,6 +4,7 @@ numpy
 scipy
 pyqtgraph
 pandas
+h5py
 
 # for quantities with units
 astropy

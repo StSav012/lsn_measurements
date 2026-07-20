@@ -499,7 +499,7 @@ class LifetimeBase(LifetimeGUI, abc.ABC, metaclass=QWidgetMeta):
             and self.aux_voltage_index < len(self.aux_voltage_values)
             and self.temperature_index < len(self.temperature_values)
             and self.data_file.exists()
-            and self._get_data_file_content().size
+            and self._get_data_file_content().size > 0
         )
         if exists and verbose and self.data_file not in self.saved_files:
             warning(f"{self.data_file} already exists")

@@ -1108,13 +1108,16 @@ class App(GUI):
     def on_timeout(self) -> None:
         v: F64Array
         sample_rate: float = np.nan
+        new_v: deque[F64Array] = deque()
         while self.measurement is not None and not self.measurement.results_queue.empty():
             try:
                 sample_rate, v = self.measurement.results_queue.get_nowait()
             except Empty:
                 break
             else:
-                self.v = np.hstack((self.v, v))
+                new_v.append(v)
+        if new_v:
+            self.v = np.hstack((self.v, *new_v))
 
         if not np.isnan(sample_rate):
             self.spin_sample_rate.blockSignals(True)

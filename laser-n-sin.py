@@ -1,3 +1,4 @@
+import os
 import os.path
 import sys
 from collections import deque
@@ -7,7 +8,6 @@ from datetime import datetime
 from functools import partial
 from importlib.util import find_spec
 from itertools import zip_longest
-from os import PathLike
 from pathlib import Path
 from queue import Empty, Queue
 from string import Template
@@ -24,7 +24,7 @@ from nidaqmx.system.physical_channel import PhysicalChannel
 from nidaqmx.task import Task
 from numpy.typing import NDArray
 from qtpy import QT5
-from qtpy.QtCore import QSettings, QTimer, Qt, Slot
+from qtpy.QtCore import QCoreApplication, QSettings, QTimer, Qt, Slot
 from qtpy.QtGui import QClipboard, QCloseEvent, QColor, QIcon, QKeySequence
 from qtpy.QtWidgets import (
     QApplication,
@@ -34,6 +34,7 @@ from qtpy.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QMainWindow,
     QMenu,
@@ -48,10 +49,9 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from hardware import DIVIDER, DIVIDER_RESISTANCE, R, device_adc, device_dac, device_dio, offsets
+from hardware import DIVIDER, DIVIDER_RESISTANCE, R, device_adc, device_dac, device_dio
 from hardware.rigol import DG1000Z
-from utils import all_equally_shaped, drain_queue
-from utils.ni import measure_offsets
+from utils import drain_queue
 
 type F64Array = NDArray[np.float64]
 type I64Array = NDArray[np.int64]
@@ -74,7 +74,9 @@ class NoiseMeasurement(Thread):
         source_voltage: float = 0.0,
         aux_channel: PhysicalChannel | None = None,
         aux_voltage: float = 0.0,
+        delay_before_source_set: float = 0.0,
         delay_after_source_set: float = 0.0,
+        zero_sources: bool = False,
     ) -> None:
         super().__init__()
         self.results_queue: Queue[tuple[float, F64Array]] = Queue()
@@ -85,15 +87,20 @@ class NoiseMeasurement(Thread):
         self.source_voltage: float = source_voltage
         self.aux_channel: Final[PhysicalChannel | None] = aux_channel
         self.aux_voltage: float = aux_voltage
+        self.delay_before_source_set: float = delay_before_source_set
         self.delay_after_source_set: float = delay_after_source_set
+        self.zero_sources: bool = zero_sources
 
         self._done: Event = Event()
+        self.sources_ready: Event = Event()
 
     def stop(self) -> None:
         self._done.set()
+        self.sources_ready.clear()
 
     def run(self) -> None:
         self._done.clear()
+        self.sources_ready.clear()
 
         task_adc: Task
         task_dac: Task
@@ -109,6 +116,11 @@ class NoiseMeasurement(Thread):
                     for ch in sorted(outs):
                         task_dac.ao_channels.add_ao_voltage_chan(ch)
                         vs.append(outs[ch])
+                    if self.zero_sources:
+                        task_dac.write([0.0] * len(outs))
+                        task_dac.wait_until_done()
+                        task_dac.stop()
+                    self._done.wait(self.delay_before_source_set)
                     task_dac.write(vs)
                     task_dac.wait_until_done()
                     task_dac.stop()
@@ -147,11 +159,15 @@ class NoiseMeasurement(Thread):
 
             task_adc.start()
 
+            self.sources_ready.set()
+
             self._done.wait()
 
             task_adc.stop()
 
-            if outs:
+            self.sources_ready.clear()
+
+            if outs and self.zero_sources:
                 task_dac.write([0.0] * len(outs))
                 task_dac.wait_until_done()
                 task_dac.stop()
@@ -194,10 +210,14 @@ class GUI(QMainWindow):
         self.spin_source_divider_resistance: pg.SpinBox = pg.SpinBox(self.source_box)
         self.spin_source_current_divider: QDoubleSpinBox = QDoubleSpinBox(self.source_box)
         self.spin_source_current: pg.SpinBox = pg.SpinBox(self.source_box)
-        self.spin_aux_voltage: pg.SpinBox = pg.SpinBox(self.source_box)
         self.check_source_current_step: QCheckBox = QCheckBox(self.tr("Auto increase by"), self.source_box)
         self.spin_source_current_step: pg.SpinBox = pg.SpinBox(self.source_box)
+        self.spin_aux_voltage: pg.SpinBox = pg.SpinBox(self.source_box)
+        self.check_aux_voltage_step: QCheckBox = QCheckBox(self.tr("Auto increase by"), self.source_box)
+        self.spin_aux_voltage_step: pg.SpinBox = pg.SpinBox(self.source_box)
+        self.spin_idle_delay: pg.SpinBox = pg.SpinBox(self.source_box)
         self.spin_source_delay: pg.SpinBox = pg.SpinBox(self.source_box)
+        self.check_zero_sources: QCheckBox = QCheckBox(self.tr("Zero sources"), self.source_box)
         self.source_box.setObjectName("source_box")
 
         self.parameters_box: QDockWidget = QDockWidget(self)
@@ -209,11 +229,15 @@ class GUI(QMainWindow):
         self.spin_sample_rate: pg.SpinBox = pg.SpinBox(self.parameters_box)
         self.spin_time_span: pg.SpinBox = pg.SpinBox(self.parameters_box)
         self.spin_averaging: QSpinBox = QSpinBox(self.parameters_box)
-        self.spin_g_voltage: pg.SpinBox = pg.SpinBox(self.parameters_box)
-        self.spin_g_pulse_width: pg.SpinBox = pg.SpinBox(self.parameters_box)
+
+        self.generator_box: QDockWidget = QDockWidget(self)
+        self.generator_box.setObjectName("generator_box")
+        self.spin_g_voltage: pg.SpinBox = pg.SpinBox(self.generator_box)
+        self.spin_g_pulse_width: pg.SpinBox = pg.SpinBox(self.generator_box)
 
         self.stats_box: QDockWidget = QDockWidget(self)
         self.stats_box.setObjectName("stats_box")
+        self.label_stats_averages: QLabel = QLabel(self.stats_box)
         self.label_stats_noise: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
         self.label_stats_magnitude: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
         self.label_stats_area: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
@@ -237,9 +261,24 @@ class GUI(QMainWindow):
         self.setup_actions()
 
         self.v: F64Array = np.empty((0, 0))
-        self.v_to_average: deque[F64Array] = deque(maxlen=self.spin_averaging.value())
+        self.v_to_average: F64Array = np.empty((0, 0))
+        self.data_saved: bool = True
+
+    def closeEvent(self, event: QCloseEvent | None) -> None:
+        if not self.data_saved and self.v_to_average.size:
+            now: datetime = datetime.now()
+            if self.check_saving.isChecked():
+                self.save_data(self.saving_path(now), all_lines=False)
+            if self.check_saving_averaging.isChecked():
+                self.save_averaging_data(self.saving_averaging_path(now))
+        self.save_settings()
+        if event is not None:
+            event.accept()
+        return super().closeEvent(event)
 
     def setup_ui_appearance(self) -> None:
+        self.setDockNestingEnabled(True)
+
         with nullcontext(self.canvas_dc.getViewBox().getMenu(None)) as menu:
             if menu is not None:
                 menu.addAction(self.tr("Clea&r"), self.on_canvas_clear_triggered)
@@ -270,7 +309,7 @@ class GUI(QMainWindow):
             scaleAtZero=1.0,
         )
         self.spin_source_voltage.setOpts(**opts)
-        self.spin_source_voltage.setRange(-10.0, 10.0)
+        self.spin_source_voltage.setRange(*device_dac.ao_voltage_rngs)
         self.spin_trigger_level.setOpts(**opts)
         self.spin_g_voltage.setOpts(**opts)
         self.spin_trigger_level.setRange(min(device_adc.ai_voltage_rngs), max(device_adc.ai_voltage_rngs))
@@ -291,6 +330,8 @@ class GUI(QMainWindow):
             )
         )
         self.spin_time_span.setOpts(**opts)
+        self.spin_idle_delay.setOpts(**opts)
+        self.spin_idle_delay.setMinimum(0.0)
         self.spin_source_delay.setOpts(**opts)
         self.spin_source_delay.setMinimum(0.0)
         opts.update(
@@ -328,6 +369,7 @@ class GUI(QMainWindow):
             )
         )
         self.spin_aux_voltage.setOpts(**opts)
+        self.spin_aux_voltage_step.setOpts(**opts)
 
         self.spin_time_span.setMinimum(2.0 / _MAX_ADC_SAMPLE_RATE)
         self.spin_time_span.setMaximum(np.inf)
@@ -339,6 +381,7 @@ class GUI(QMainWindow):
         self.label_stats_noise.suffix = self.tr("V")
         self.label_stats_magnitude.suffix = self.tr("V")
         self.label_stats_area.suffix = self.tr("V×s")
+        self.label_stats_averages.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.label_stats_noise.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.label_stats_magnitude.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.label_stats_area.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
@@ -372,7 +415,7 @@ class GUI(QMainWindow):
                 self.menu_file.addAction(
                     style.standardIcon(QStyle.StandardPixmap.SP_DialogSaveButton) if style is not None else QIcon(),
                     self.tr("Save &Raw Data for the Last Line as…"),
-                    self.save_averaving_data,
+                    self.save_averaging_data,
                 )
             self.menu_file.addSeparator()
             self.menu_file.addAction(
@@ -382,6 +425,7 @@ class GUI(QMainWindow):
             )
             self.menu_view.addAction(self.source_box.toggleViewAction())
             self.menu_view.addAction(self.parameters_box.toggleViewAction())
+            self.menu_view.addAction(self.generator_box.toggleViewAction())
             self.menu_view.addAction(self.saving_box.toggleViewAction())
             self.menu_view.addAction(self.buttons_box.toggleViewAction())
             self.menu_help.addAction(
@@ -394,13 +438,16 @@ class GUI(QMainWindow):
         source_layout: QFormLayout = QFormLayout()
         source_layout.addRow(self.tr("Bias source:"), self.combo_source_channel)
         source_layout.addRow(self.tr("Aux source:"), self.combo_aux_channel)
+        source_layout.addWidget(self.check_zero_sources)
         source_layout.addRow(self.tr("Voltage:"), self.spin_source_voltage)
         source_layout.addRow(self.tr("Ballast resistance:"), self.spin_source_ballast_resistance)
         source_layout.addRow(self.tr("Divider resistance:"), self.spin_source_divider_resistance)
         source_layout.addRow(self.tr("Current divider:"), self.spin_source_current_divider)
         source_layout.addRow(self.tr("Current:"), self.spin_source_current)
-        source_layout.addRow(self.tr("Aux voltage:"), self.spin_aux_voltage)
         source_layout.addRow(self.check_source_current_step, self.spin_source_current_step)
+        source_layout.addRow(self.tr("Aux voltage:"), self.spin_aux_voltage)
+        source_layout.addRow(self.check_aux_voltage_step, self.spin_aux_voltage_step)
+        source_layout.addRow(self.tr("Delay before source set:"), self.spin_idle_delay)
         source_layout.addRow(self.tr("Delay after source set:"), self.spin_source_delay)
         source_box_widget: QWidget = QWidget(self.source_box)
         source_box_widget.setLayout(source_layout)
@@ -417,8 +464,6 @@ class GUI(QMainWindow):
         parameters_layout.addRow(self.tr("Sample rate:"), self.spin_sample_rate)
         parameters_layout.addRow(self.tr("Time span:"), self.spin_time_span)
         parameters_layout.addRow(self.tr("Averaging:"), self.spin_averaging)
-        parameters_layout.addRow(self.tr("Gen voltage:"), self.spin_g_voltage)
-        parameters_layout.addRow(self.tr("Gen pulse width:"), self.spin_g_pulse_width)
         parameters_box_widget: QWidget = QWidget(self.parameters_box)
         parameters_box_widget.setLayout(parameters_layout)
         self.parameters_box.setWidget(parameters_box_widget)
@@ -426,7 +471,18 @@ class GUI(QMainWindow):
         self.parameters_box.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.parameters_box.setWindowTitle(self.tr("Parameters"))
 
+        generator_layout: QFormLayout = QFormLayout()
+        generator_layout.addRow(self.tr("Gen voltage:"), self.spin_g_voltage)
+        generator_layout.addRow(self.tr("Gen pulse width:"), self.spin_g_pulse_width)
+        generator_box_widget: QWidget = QWidget(self.generator_box)
+        generator_box_widget.setLayout(generator_layout)
+        self.generator_box.setWidget(generator_box_widget)
+        self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self.generator_box)
+        self.generator_box.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
+        self.generator_box.setWindowTitle(self.tr("Generator"))
+
         stats_layout: QFormLayout = QFormLayout()
+        stats_layout.addRow(self.tr("Averages:"), self.label_stats_averages)
         stats_layout.addRow(self.tr("Noise:"), self.label_stats_noise)
         stats_layout.addRow(self.tr("Magnitude:"), self.label_stats_magnitude)
         stats_layout.addRow(self.tr("Area:"), self.label_stats_area)
@@ -541,7 +597,9 @@ $time""")
         self.spin_time_span.setValue(self.settings.value("timeSpan", 2.0, float))
         self.spin_time_span.setSingleStep(1.0 / self.spin_sample_rate.value())
         self.spin_time_span.setMinimum(2.0 / self.spin_sample_rate.value())
-        self.spin_time_span.setDecimals(max(0, int(np.ceil(np.log10(self.spin_sample_rate.value())))))
+        self.spin_time_span.setDecimals(
+            max(0, int(np.ceil(np.log10(self.spin_time_span.value() * self.spin_sample_rate.value()))))
+        )
         self.spin_averaging.setValue(self.settings.value("averaging", 1, int))
         with suppress(ValueError):
             # `ValueError` might occur when there is no such channel present
@@ -553,6 +611,7 @@ $time""")
             self.combo_aux_channel.setText(
                 self.settings.value("auxChannel", self.combo_aux_channel.currentText(), str),
             )
+        self.check_zero_sources.setChecked(self.settings.value("zeroSources", False, bool))
         self.spin_source_voltage.setValue(self.settings.value("sourceVoltage", 0.0, float))
         self.spin_source_ballast_resistance.setValue(self.settings.value("sourceBallastResistance", R, float))
         self.spin_source_divider_resistance.setValue(
@@ -560,17 +619,21 @@ $time""")
         )
         self.spin_source_current_divider.setValue(self.settings.value("sourceCurrentDivider", DIVIDER, float))
         self.spin_source_current_step.setValue(self.settings.value("sourceCurrentStep", 0.0, float))
+        self.spin_idle_delay.setValue(self.settings.value("idleDelay", 0.0, float))
         self.spin_source_delay.setValue(self.settings.value("sourceDelay", 0.0, float))
         self.spin_source_current.blockSignals(True)
         self.spin_source_current.setValue(
             self.spin_source_voltage.value()
             / (
                 self.spin_source_current_divider.value()
-                * (self.spin_source_divider_resistance.value() + self.spin_source_ballast_resistance.value())
+                * (self.spin_source_divider_resistance.value() / 2.0 + self.spin_source_ballast_resistance.value())
             ),
         )
         self.spin_source_current.blockSignals(False)
+        self.spin_source_current_step.setOpts(scaleAtZero=self.spin_source_current.value())
         self.spin_aux_voltage.setValue(self.settings.value("auxVoltage", 0.0, float))
+        self.spin_aux_voltage_step.setValue(self.settings.value("auxVoltageStep", 0.0, float))
+        self.spin_aux_voltage_step.setOpts(scaleAtZero=self.spin_aux_voltage.value())
         self.spin_g_voltage.setValue(self.settings.value("genVoltage", 3.0, float))
         self.spin_g_pulse_width.setValue(self.settings.value("genPulseWidth", 1e-6, float))
 
@@ -599,7 +662,7 @@ $time""")
                     "bias = $source_voltage, "
                     "pulse width = $pulse_width, "
                     "pulse height = $pulse_voltage, "
-                    "pulse period = $pulse_period, "
+                    "pulse period = $pulse_period"
                     ".hdf5",
                 ),
                 str,
@@ -621,12 +684,15 @@ $time""")
         self.settings.setValue("averaging", self.spin_averaging.value())
         self.settings.setValue("sourceChannel", self.combo_source_channel.currentText())
         self.settings.setValue("auxChannel", self.combo_aux_channel.currentText())
+        self.settings.setValue("zeroSources", self.check_zero_sources.isChecked())
         self.settings.setValue("sourceVoltage", self.spin_source_voltage.value())
-        self.settings.setValue("auxVoltage", self.spin_aux_voltage.value())
         self.settings.setValue("sourceBallastResistance", self.spin_source_ballast_resistance.value())
         self.settings.setValue("sourceDividerResistance", self.spin_source_divider_resistance.value())
         self.settings.setValue("sourceCurrentDivider", self.spin_source_current_divider.value())
         self.settings.setValue("sourceCurrentStep", self.spin_source_current_step.value())
+        self.settings.setValue("auxVoltage", self.spin_aux_voltage.value())
+        self.settings.setValue("auxVoltageStep", self.spin_aux_voltage_step.value())
+        self.settings.setValue("idleDelay", self.spin_idle_delay.value())
         self.settings.setValue("sourceDelay", self.spin_source_delay.value())
 
         self.settings.setValue("genVoltage", self.spin_g_voltage.value())
@@ -637,11 +703,6 @@ $time""")
         self.settings.endGroup()
 
         self.settings.sync()
-
-    def closeEvent(self, event: QCloseEvent | None) -> None:
-        self.save_settings()
-        if event is not None:
-            event.accept()
 
     def copy_data(self, *, all_lines: bool = False) -> None:
         dataset: list[F64Array | None]
@@ -686,7 +747,7 @@ $time""")
                 self.tr("Wait for data to come."),
             )
 
-    def save_data(self, fn: str | PathLike[str] = "", *, all_lines: bool = False) -> None:
+    def save_data(self, fn: str | os.PathLike[str] = "", *, all_lines: bool = False) -> None:
         dataset: list[F64Array] | list[None] = list(self.line_dc.getOriginalDataset())
         if any(_d is None for _d in dataset):
             QMessageBox.warning(self, self.tr("No Data"), self.tr("No data to save."))
@@ -699,14 +760,17 @@ $time""")
                 os.path.join(
                     self.settings.value("saveDirectory", "", str),
                     f"bias = {self.spin_source_current.text()}, "
-                    f"bias = {self.spin_source_voltage.text()}, "
-                    * (not all_lines)
+                    f"bias = {self.spin_source_voltage.text()}, " * (not all_lines)
                     + f"pulse width = {self.spin_g_pulse_width.text()}, "
                     f"pulse height = {self.spin_g_voltage.text()}, "
-                    f"averaging = {self.spin_averaging.text()}"
+                    f"averaging = {self.v_to_average.shape[1]}"
                     ".csv",
                 ),
-                self.tr("CSV File (*.csv)"),
+                (
+                    self.tr("CSV File (*.csv)")
+                    if find_spec("h5py") is None
+                    else self.tr("CSV File (*.csv);;HDF5 File (*.hdf5 *.h5)")
+                ),
             )
             self.settings.endGroup()
         elif (
@@ -744,14 +808,25 @@ $time""")
             datasets[self.combo_data_channel.currentText()] = dataset[1]
 
         if not any(_d is None for _d in datasets.values()):
-            # noinspection PyTypeChecker
-            np.savetxt(
-                fn,
-                np.column_stack(list(datasets.values())),
-                delimiter="\t",
-                header="\t".join(datasets.keys()),
-                comments="",
-            )
+            if fn.suffix.casefold() in (".hdf5", ".h5"):
+                try:
+                    import h5py
+                except ImportError:
+                    QMessageBox.warning(self, self.tr("Not Supported"), self.tr("The action is unsupported."))
+                    return
+                else:
+                    with h5py.File(fn, "w") as f:
+                        for k, v in datasets.items():
+                            f.create_dataset(k, data=v)
+            else:
+                # noinspection PyTypeChecker
+                np.savetxt(
+                    fn,
+                    np.column_stack(list(datasets.values())),
+                    delimiter="\t",
+                    header="\t".join(datasets.keys()),
+                    comments="",
+                )
         else:
             QMessageBox.warning(
                 self,
@@ -764,14 +839,14 @@ $time""")
         self.settings.setValue("saveDirectory", str(fn.parent))
         self.settings.endGroup()
 
-    def save_averaving_data(self, fn: str | PathLike[str] = "") -> None:
+    def save_averaging_data(self, fn: str | os.PathLike[str] = "") -> None:
         try:
             import h5py
         except ImportError:
             QMessageBox.warning(self, self.tr("Not Supported"), self.tr("The action is unsupported."))
             return
 
-        if not self.v_to_average:
+        if not self.v_to_average.size:
             QMessageBox.warning(self, self.tr("No Data"), self.tr("No data to save."))
             return
 
@@ -780,15 +855,8 @@ $time""")
             fn, _ = QFileDialog.getSaveFileName(
                 self,
                 self.tr("Save Data"),
-                os.path.join(
-                    self.settings.value("saveDirectory", "", str),
-                    f"bias = {self.spin_source_current.text()}, "
-                    f"bias = {self.spin_source_voltage.text()}, "
-                    f"pulse width = {self.spin_g_pulse_width.text()}, "
-                    f"pulse height = {self.spin_g_voltage.text()}, "
-                    ".hdf5",
-                ),
-                self.tr("HDF5 File (*.hdf5)"),
+                str(Path(self.settings.value("saveDirectory", "", str)) / self.saving_averaging_path(datetime.now())),
+                self.tr("HDF5 File (*.hdf5 *.h5)"),
             )
             self.settings.endGroup()
         elif (
@@ -817,13 +885,15 @@ $time""")
                 time_data = np.linspace(
                     -self.spin_time_span.value() / 2.0,
                     self.spin_time_span.value() / 2.0,
-                    num=self.v_to_average[0].shape[0],
+                    num=self.v_to_average.shape[0],
                     endpoint=False,
                     dtype=np.double,
                 )
             if time_data is not None:
                 f.create_dataset("time", data=time_data)
-            f.create_dataset("voltage", data=np.column_stack(self.v_to_average))
+            f.create_dataset("voltage", data=self.v_to_average)
+
+        self.data_saved = True
 
         self.setEnabled(True)
         self.settings.beginGroup("location")
@@ -844,6 +914,11 @@ $time""")
             else:
                 self.canvas_ac.removeItem(line)
         self.canvas_ac.avgCurves.clear()
+        self.v_to_average = np.empty((0, 0))
+        self.label_stats_averages.clear()
+        self.label_stats_noise.clear()
+        self.label_stats_magnitude.clear()
+        self.label_stats_area.clear()
 
     @Slot(object)
     def on_spin_source_voltage_value_changed(self, value: float) -> None:
@@ -852,7 +927,7 @@ $time""")
             value
             / (
                 self.spin_source_current_divider.value()
-                * (self.spin_source_divider_resistance.value() + self.spin_source_ballast_resistance.value())
+                * (self.spin_source_divider_resistance.value() / 2.0 + self.spin_source_ballast_resistance.value())
             ),
         )
         self.spin_source_current.blockSignals(False)
@@ -862,7 +937,10 @@ $time""")
         self.spin_source_current.blockSignals(True)
         self.spin_source_current.setValue(
             self.spin_source_voltage.value()
-            / (value * (self.spin_source_divider_resistance.value() + self.spin_source_ballast_resistance.value())),
+            / (
+                value
+                * (self.spin_source_divider_resistance.value() / 2.0 + self.spin_source_ballast_resistance.value())
+            ),
         )
         self.spin_source_current.blockSignals(False)
 
@@ -871,7 +949,7 @@ $time""")
         self.spin_source_current.blockSignals(True)
         self.spin_source_current.setValue(
             self.spin_source_voltage.value()
-            / (self.spin_source_current_divider.value() * (value + self.spin_source_ballast_resistance.value())),
+            / (self.spin_source_current_divider.value() * (value / 2.0 + self.spin_source_ballast_resistance.value())),
         )
         self.spin_source_current.blockSignals(False)
 
@@ -880,7 +958,7 @@ $time""")
         self.spin_source_current.blockSignals(True)
         self.spin_source_current.setValue(
             self.spin_source_voltage.value()
-            / (self.spin_source_current_divider.value() * (self.spin_source_divider_resistance.value() + value)),
+            / (self.spin_source_current_divider.value() * (self.spin_source_divider_resistance.value() / 2.0 + value)),
         )
         self.spin_source_current.blockSignals(False)
 
@@ -891,14 +969,15 @@ $time""")
             value
             * (
                 self.spin_source_current_divider.value()
-                * (self.spin_source_divider_resistance.value() + self.spin_source_ballast_resistance.value())
+                * (self.spin_source_divider_resistance.value() / 2.0 + self.spin_source_ballast_resistance.value())
             ),
         )
         self.spin_source_voltage.blockSignals(False)
+        self.spin_source_current_step.setOpts(scaleAtZero=value)
 
     @Slot(object)
     def on_spin_aux_voltage_value_changed(self, value: float) -> None:
-        pass
+        self.spin_aux_voltage_step.setOpts(scaleAtZero=value)
 
     @Slot()
     def on_button_start_clicked(self) -> None:
@@ -932,7 +1011,7 @@ $time""")
                     pulse_width=self.spin_g_pulse_width.text(),
                     pulse_voltage=self.spin_g_voltage.text(),
                     pulse_period=self.spin_time_span.text(),
-                    averaging=self.spin_averaging.text(),
+                    averaging=str(self.v_to_average.shape[1]),
                     sample_rate=self.spin_sample_rate.text(),
                     now=now.isoformat().replace(":", "-"),
                     today=now.date().isoformat(),
@@ -959,7 +1038,7 @@ $time""")
                     pulse_width=self.spin_g_pulse_width.text(),
                     pulse_voltage=self.spin_g_voltage.text(),
                     pulse_period=self.spin_time_span.text(),
-                    averaging=self.spin_averaging.text(),
+                    averaging=str(self.v_to_average.shape[1]),
                     sample_rate=self.spin_sample_rate.text(),
                     now=now.isoformat().replace(":", "-"),
                     today=now.date().isoformat(),
@@ -1003,19 +1082,25 @@ class App(GUI):
         self.spin_g_pulse_width.valueChanged.connect(self.on_spin_g_pulse_width_value_changed)
         self.spin_time_span.valueChanged.connect(self.on_spin_time_span_value_changed)
         self.spin_sample_rate.valueChanged.connect(self.on_spin_sample_rate_value_changed)
-        self.spin_averaging.valueChanged.connect(self.on_spin_averaging_value_changed)
 
-        self.spin_g_pulse_width.setMinimum(self.spin_time_span.value() * 1e-5)
+        self.spin_g_pulse_width.setRange(self.spin_time_span.value() * 1e-5, self.spin_time_span.value() * (1.0 - 1e-5))
 
     def closeEvent(self, event: QCloseEvent | None) -> None:
         self.stop_measurement()
+        if self.v_to_average.size:
+            now: datetime = datetime.now()
+            if self.check_saving.isChecked():
+                self.save_data(self.saving_path(now), all_lines=False)
+            if self.check_saving_averaging.isChecked():
+                self.save_averaging_data(self.saving_averaging_path(now))
         return super().closeEvent(event)
 
     @Slot(float)
     @Slot(object)
     def on_spin_g_pulse_width_value_changed(self, value: float) -> None:
         self.g.source1.function.pulse.width = value
-        self.v_to_average.clear()
+        self.v_to_average = np.empty((0, 0))
+        self.label_stats_averages.clear()
         if self.measurement is None:
             self._plot()
 
@@ -1023,8 +1108,10 @@ class App(GUI):
     @Slot(object)
     def on_spin_time_span_value_changed(self, value: float) -> None:
         self.g.source1.function.pulse.period = value
-        self.spin_g_pulse_width.setMinimum(value * 1e-5)
-        self.v_to_average.clear()
+        self.spin_g_pulse_width.setRange(value * 1e-5, value * (1.0 - 1e-5))
+        self.spin_time_span.setDecimals(max(0, int(np.ceil(np.log10(value * self.spin_sample_rate.value())))))
+        self.v_to_average = np.empty((0, 0))
+        self.label_stats_averages.clear()
         if self.measurement is None:
             self._plot()
 
@@ -1033,23 +1120,24 @@ class App(GUI):
     def on_spin_sample_rate_value_changed(self, value: float) -> None:
         self.spin_time_span.setSingleStep(1.0 / value)
         self.spin_time_span.setMinimum(2.0 / value)
-        self.spin_time_span.setDecimals(max(0, int(np.ceil(np.log10(value)))))
-        self.v_to_average.clear()
-
-    @Slot(int)
-    def on_spin_averaging_value_changed(self, value: int) -> None:
-        self.v_to_average = deque(maxlen=value)
+        self.spin_time_span.setDecimals(max(0, int(np.ceil(np.log10(value * self.spin_time_span.value())))))
+        self.v_to_average = np.empty((0, 0))
+        self.label_stats_averages.clear()
 
     @Slot()
     def on_button_start_clicked(self) -> None:
         super().on_button_start_clicked()
-        if not offsets:
-            measure_offsets(1.0)
         self.start_measurement()
 
     @Slot()
     def on_button_stop_clicked(self) -> None:
         self.stop_measurement()
+        if self.v_to_average.size:
+            now: datetime = datetime.now()
+            if self.check_saving.isChecked():
+                self.save_data(self.saving_path(now), all_lines=False)
+            if self.check_saving_averaging.isChecked():
+                self.save_averaging_data(self.saving_averaging_path(now))
         super().on_button_stop_clicked()
 
     def start_measurement(self) -> None:
@@ -1068,11 +1156,12 @@ class App(GUI):
         self.g.source1.voltage.high = 0.0
         self.g.source1.voltage.low = -self.spin_g_voltage.value()
         self.g.output1.sync.state = True
+        while not self.g.opc:
+            QCoreApplication.processEvents()
         sleep(1)  # give this mongol time to comprehend the prior commands
         self.g.output1.polarity = "inverted"
-        self.g.output1.state = True
-        while not self.g.output1.state:
-            sleep(0.01)
+        while not self.g.opc:
+            QCoreApplication.processEvents()
 
         channels: list[PhysicalChannel]
         if self.combo_data_channel.currentIndex() > self.combo_trigger_channel.currentIndex():
@@ -1082,7 +1171,8 @@ class App(GUI):
         else:
             channels = [self.combo_data_channel.value()]
         self.v = np.empty((len(channels), 0))
-        self.v_to_average.clear()
+        self.v_to_average = np.empty((0, 0))
+        self.label_stats_averages.setNum(0)
         self.timer.start()
         self.measurement = NoiseMeasurement(
             *channels,
@@ -1091,9 +1181,19 @@ class App(GUI):
             source_voltage=self.spin_source_voltage.value(),
             aux_channel=self.combo_aux_channel.value(),
             aux_voltage=self.spin_aux_voltage.value(),
+            delay_before_source_set=self.spin_idle_delay.value(),
             delay_after_source_set=self.spin_source_delay.value(),
+            zero_sources=self.check_zero_sources.isChecked(),
         )
         self.measurement.start()
+
+        self.data_saved = False
+
+        while self.measurement is not None and not self.measurement.sources_ready.is_set():
+            self.measurement.sources_ready.wait(0.0625)
+            QCoreApplication.processEvents()
+
+        self.g.output1.state = True
 
     def stop_measurement(self) -> None:
         self.timer.stop()
@@ -1128,30 +1228,43 @@ class App(GUI):
                 if self.check_saving.isChecked():
                     self.save_data(self.saving_path(now), all_lines=False)
                 if self.check_saving_averaging.isChecked():
-                    self.save_averaving_data(self.saving_averaging_path(now))
-                if self.check_source_current_step.isChecked():
+                    self.save_averaging_data(self.saving_averaging_path(now))
+                if self.check_source_current_step.isChecked() or self.check_aux_voltage_step.isChecked():
                     if self.measurement is not None:
                         self.measurement.stop()
                         self.measurement.join()
                         self.measurement = None
                     self.timer.stop()
 
-                    self.spin_source_current.setValue(
-                        self.spin_source_current.value() + self.spin_source_current_step.value()
-                    )
-                    self.spin_source_voltage.blockSignals(True)
-                    self.spin_source_voltage.setValue(
-                        self.spin_source_current.value()
-                        * (
-                            self.spin_source_current_divider.value()
+                    if self.check_source_current_step.isChecked():
+                        self.spin_source_current.setValue(
+                            self.spin_source_current.value() + self.spin_source_current_step.value()
+                        )
+                        self.spin_source_voltage.blockSignals(True)
+                        self.spin_source_voltage.setValue(
+                            self.spin_source_current.value()
                             * (
-                                self.spin_source_divider_resistance.value()
-                                + self.spin_source_ballast_resistance.value()
-                            )
-                        ),
-                    )
-                    self.spin_source_voltage.blockSignals(False)
-                    if -10.0 < self.spin_source_voltage.value() < 10.0:
+                                self.spin_source_current_divider.value()
+                                * (
+                                    self.spin_source_divider_resistance.value() / 2.0
+                                    + self.spin_source_ballast_resistance.value()
+                                )
+                            ),
+                        )
+                        self.spin_source_voltage.blockSignals(False)
+
+                    if self.check_aux_voltage_step.isChecked():
+                        self.spin_aux_voltage.setValue(
+                            self.spin_aux_voltage.value() + self.spin_aux_voltage_step.value()
+                        )
+
+                    dac_range: list[float] = device_dac.ao_voltage_rngs
+                    min_voltage: float = min(dac_range)
+                    max_voltage: float = max(dac_range)
+                    if (
+                        min_voltage <= self.spin_source_voltage.value() <= max_voltage
+                        and min_voltage <= self.spin_aux_voltage.value() <= max_voltage
+                    ):
                         import random
 
                         c: QColor = pg.functions.intColor(random.randint(0, 128), hues=32, values=4)
@@ -1177,7 +1290,7 @@ class App(GUI):
             self.combo_trigger_channel.currentIndex() > self.combo_data_channel.currentIndex(),
         )
         v: F64Array = self.v
-        if trigger_channel_index > v.shape[0] or data_index > v.shape[0]:
+        if not v.size or trigger_channel_index > v.shape[0] or data_index > v.shape[0]:
             return False
         trigger_channel_trend: F64Array = v[trigger_channel_index]
         triggers: I64Array
@@ -1206,31 +1319,33 @@ class App(GUI):
         stop_point: int = round(stop * sample_rate)
         t: F64Array = np.linspace(start, stop, num=(stop_point - start_point), dtype=np.float64, endpoint=False)
         __v: F64Array
-        trigger_point_index: int = triggers.shape[0] - 1
-        trigger_point: int = int(triggers[trigger_point_index, 0])
-        while trigger_point + t.shape[0] >= trigger_channel_trend.shape[0] and trigger_point_index >= 0:
-            trigger_point_index -= 1
-            trigger_point = int(triggers[trigger_point_index, 0])
-        if trigger_point_index < 0:
+        trigger_point_index: int = 1  # NB: #0 yields no signal pulse
+        if trigger_point_index >= triggers.shape[0]:
             return done
+        trigger_point: int = int(triggers[trigger_point_index, 0])
+        while trigger_point < t.shape[0] // 2 or trigger_point + t.shape[0] // 2 >= trigger_channel_trend.shape[0]:
+            trigger_point_index += 1
+            if trigger_point_index >= triggers.shape[0]:
+                return done
+            trigger_point = int(triggers[trigger_point_index, 0])
         if (
-            t.shape[0] <= v.shape[1]
+            0 < t.shape[0] <= v.shape[1]
             and trigger_point + start_point >= 0
             and trigger_point + stop_point < v.shape[1]
             and t.shape[0] + trigger_point < v.shape[1] > 0
         ):
             __v = v[data_index, trigger_point + start_point : trigger_point + stop_point]
             self.v = self.v[:, trigger_point + stop_point :]
-            self.v_to_average.append(__v)
-            if t.shape[0]:
-                __t = t
-                if __t.shape[0] > __v.shape[0]:
-                    __t = __t[: __v.shape[0]]
-                self.line_dc_without_averaging.setData(__t, __v)
-                self.line_ac_without_averaging.setData(__t, __v - np.nanmedian(__v))
-        if self.v_to_average and all_equally_shaped(self.v_to_average):
-            done = len(self.v_to_average) >= self.spin_averaging.value()
-            __v = np.mean(self.v_to_average, axis=0) if len(self.v_to_average) > 1 else self.v_to_average[0]
+            self.v_to_average = np.column_stack((self.v_to_average, __v)) if self.v_to_average.shape[0] else __v
+            __t = t
+            if __t.shape[0] > __v.shape[0]:
+                __t = __t[: __v.shape[0]]
+            self.line_dc_without_averaging.setData(__t, __v)
+            self.line_ac_without_averaging.setData(__t, __v - np.nanmedian(__v))
+        self.label_stats_averages.setNum(self.v_to_average.shape[1] if self.v_to_average.ndim > 1 else 0)
+        if self.v_to_average.ndim == 2 and self.v_to_average.shape[1]:
+            done = self.v_to_average.shape[1] >= self.spin_averaging.value()
+            __v = np.mean(self.v_to_average, axis=-1) if self.v_to_average.shape[1] > 1 else self.v_to_average
             if t.shape[0] and __v.shape[0]:
                 if t.shape[0] > __v.shape[0]:
                     t = t[: __v.shape[0]]

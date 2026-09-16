@@ -13,21 +13,21 @@ from numpy import float64, zeros
 from numpy.typing import NDArray
 
 __all__ = [
-    "R",
-    "R_SERIES",
-    "VOLTAGE_GAIN",
     "DIVIDER",
     "DIVIDER_RESISTANCE",
-    "device_dac",
-    "device_adc",
-    "device_dio",
+    "R_SERIES",
+    "VOLTAGE_GAIN",
+    "R",
+    "adc_current",
     "adc_sync",
     "adc_voltage",
-    "adc_current",
-    "dac_sync",
-    "dac_current",
     "dac_aux",
+    "dac_current",
+    "dac_sync",
     "dac_synth_pulse",
+    "device_adc",
+    "device_dac",
+    "device_dio",
     "offsets",
 ]
 

@@ -294,9 +294,8 @@ class SCDMeasurement(Process):
                             }[self.reset_function.casefold()],
                         ),
                     )
-                    * self.r
+                    * (self.r + DIVIDER_RESISTANCE / 2.0)
                     * self.divider
-                    * (1.0 + DIVIDER_RESISTANCE / self.r)
                     * 1e-9,
                     trigger_sequence,
                     np.full(2 * bias_current_steps_count, self.aux_voltage),

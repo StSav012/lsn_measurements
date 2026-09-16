@@ -80,7 +80,9 @@ class IVCurveMeasurement(Process):
         task_dac: Task
         with Task() as task_dac:
             task_dac.ao_channels.add_ao_voltage_chan(dac_current.name)
-            task_dac.write(self.min_current * self.ballast_resistance * self.current_divider)
+            task_dac.write(
+                self.min_current * (self.ballast_resistance + DIVIDER_RESISTANCE / 2.0) * self.current_divider
+            )
             task_dac.wait_until_done()
             task_dac.stop()
 
@@ -172,7 +174,7 @@ class IVCurveMeasurement(Process):
             else:
                 raise ValueError("Invalid current mode")
 
-            i_set *= self.current_divider * (DIVIDER_RESISTANCE + self.ballast_resistance)
+            i_set *= self.current_divider * (DIVIDER_RESISTANCE / 2.0 + self.ballast_resistance)
 
             if self.two_way:
                 i_set = np.concatenate(

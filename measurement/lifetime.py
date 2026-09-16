@@ -205,7 +205,7 @@ class LifetimeMeasurement(Process):
                     (
                         np.full(
                             bias_current_steps_count,
-                            self.initial_biases[-1] * 1e-9 * self.divider * (DIVIDER_RESISTANCE + self.r),
+                            self.initial_biases[-1] * 1e-9 * self.divider * (self.r + DIVIDER_RESISTANCE / 2.0),
                         ),
                         trigger_off_sequence,
                     ),
@@ -249,46 +249,34 @@ class LifetimeMeasurement(Process):
                 case _:
                     raise ValueError("Unsupported current setting function:", self.reset_function)
 
-            initial_i_set: NDArray[np.float64] = (
-                reset_function(
-                    [0.0, float(self.bias_current)],
-                    bias_current_steps_count,
-                )
-                * self.r
-                * self.divider
+            initial_i_set: NDArray[np.float64] = reset_function(
+                [0.0, float(self.bias_current)],
+                bias_current_steps_count,
             )
-            i_set: NDArray[np.float64] = (
-                reset_function(
-                    [self.initial_biases[-1], float(self.bias_current)],
-                    bias_current_steps_count,
-                )
-                * self.r
-                * self.divider
+            i_set: NDArray[np.float64] = reset_function(
+                [self.initial_biases[-1], float(self.bias_current)],
+                bias_current_steps_count,
             )
-            i_unset: NDArray[np.float64] = (
-                reset_function(
-                    [float(self.bias_current)] + self.initial_biases,
-                    bias_current_steps_count,
-                )
-                * self.r
-                * self.divider
+            i_unset: NDArray[np.float64] = reset_function(
+                [float(self.bias_current)] + self.initial_biases,
+                bias_current_steps_count,
             )
 
             initial_i_set = np.vstack(
                 (
-                    initial_i_set * (1.0 + DIVIDER_RESISTANCE / self.r) * 1e-9,
+                    initial_i_set * 1e-9 * (self.r + DIVIDER_RESISTANCE / 2.0) * self.divider,
                     trigger_on_sequence,
                 ),
             )
             i_set = np.vstack(
                 (
-                    i_set * (1.0 + DIVIDER_RESISTANCE / self.r) * 1e-9,
+                    i_set * 1e-9 * (self.r + DIVIDER_RESISTANCE / 2.0) * self.divider,
                     trigger_on_sequence,
                 ),
             )
             i_unset = np.vstack(
                 (
-                    i_unset * (1.0 + DIVIDER_RESISTANCE / self.r) * 1e-9,
+                    i_unset * 1e-9 * (self.r + DIVIDER_RESISTANCE / 2.0) * self.divider,
                     trigger_off_sequence,
                 ),
             )
@@ -327,9 +315,11 @@ class LifetimeMeasurement(Process):
                                 (
                                     min(
                                         0.0,
-                                        self.initial_biases[-1] * 1e-9 * self.r * self.divider,
+                                        self.initial_biases[-1]
+                                        * 1e-9
+                                        * (self.r + DIVIDER_RESISTANCE / 2.0)
+                                        * self.divider,
                                     )
-                                    * (1.0 + DIVIDER_RESISTANCE / self.r)
                                 ),
                             ),
                             np.zeros(bias_current_steps_count),

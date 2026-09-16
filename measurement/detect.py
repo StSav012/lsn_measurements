@@ -263,73 +263,58 @@ class DetectMeasurement(Process):
             i_set: NDArray[np.float64]
             match self.setting_function.casefold():
                 case "sine" | "half sine":
-                    i_set = (
-                        np.concatenate(
-                            (
-                                half_sine_segments(
-                                    [self.initial_biases[-1], self.bias_current],
-                                    bias_current_steps_count,
-                                ),
-                                np.full(
-                                    pulse_duration_points_count + waiting_after_pulse_points_count,
-                                    self.bias_current,
-                                ),
-                                half_sine_segments(
-                                    [self.bias_current] + self.initial_biases,
-                                    bias_current_steps_count,
-                                ),
-                                [self.initial_biases[-1]] * spare_sample_count,
+                    i_set = np.concatenate(
+                        (
+                            half_sine_segments(
+                                [self.initial_biases[-1], self.bias_current],
+                                bias_current_steps_count,
                             ),
-                        )
-                        * 1e-9
-                        * self.r
-                        * self.divider
+                            np.full(
+                                pulse_duration_points_count + waiting_after_pulse_points_count,
+                                self.bias_current,
+                            ),
+                            half_sine_segments(
+                                [self.bias_current] + self.initial_biases,
+                                bias_current_steps_count,
+                            ),
+                            [self.initial_biases[-1]] * spare_sample_count,
+                        ),
                     )
                 case "quarter sine":
-                    i_set = (
-                        np.concatenate(
-                            (
-                                quarter_sine_segments(
-                                    [self.initial_biases[-1], self.bias_current],
-                                    bias_current_steps_count,
-                                ),
-                                np.full(
-                                    pulse_duration_points_count + waiting_after_pulse_points_count,
-                                    self.bias_current,
-                                ),
-                                quarter_sine_segments(
-                                    [self.bias_current] + self.initial_biases,
-                                    bias_current_steps_count,
-                                ),
-                                [self.initial_biases[-1]] * spare_sample_count,
+                    i_set = np.concatenate(
+                        (
+                            quarter_sine_segments(
+                                [self.initial_biases[-1], self.bias_current],
+                                bias_current_steps_count,
                             ),
-                        )
-                        * 1e-9
-                        * self.r
-                        * self.divider
+                            np.full(
+                                pulse_duration_points_count + waiting_after_pulse_points_count,
+                                self.bias_current,
+                            ),
+                            quarter_sine_segments(
+                                [self.bias_current] + self.initial_biases,
+                                bias_current_steps_count,
+                            ),
+                            [self.initial_biases[-1]] * spare_sample_count,
+                        ),
                     )
                 case "linear":
-                    i_set = (
-                        np.concatenate(
-                            (
-                                linear_segments(
-                                    [self.initial_biases[-1], self.bias_current],
-                                    bias_current_steps_count,
-                                ),
-                                np.full(
-                                    pulse_duration_points_count + waiting_after_pulse_points_count,
-                                    self.bias_current,
-                                ),
-                                linear_segments(
-                                    [self.bias_current] + self.initial_biases,
-                                    bias_current_steps_count,
-                                ),
-                                [self.initial_biases[-1]] * spare_sample_count,
+                    i_set = np.concatenate(
+                        (
+                            linear_segments(
+                                [self.initial_biases[-1], self.bias_current],
+                                bias_current_steps_count,
                             ),
-                        )
-                        * 1e-9
-                        * self.r
-                        * self.divider
+                            np.full(
+                                pulse_duration_points_count + waiting_after_pulse_points_count,
+                                self.bias_current,
+                            ),
+                            linear_segments(
+                                [self.bias_current] + self.initial_biases,
+                                bias_current_steps_count,
+                            ),
+                            [self.initial_biases[-1]] * spare_sample_count,
+                        ),
                     )
                 case _:
                     raise ValueError("Unsupported current setting function:", self.setting_function)
@@ -344,7 +329,7 @@ class DetectMeasurement(Process):
             )
             period_sequence: NDArray[np.float64] = np.vstack(
                 (
-                    i_set * (1.0 + DIVIDER_RESISTANCE / self.r),
+                    i_set * 1e-9 * (self.r + DIVIDER_RESISTANCE / 2.0) * self.divider,
                     am_voltage_sequence,
                     trigger_sequence,
                 ),
@@ -361,7 +346,7 @@ class DetectMeasurement(Process):
                                     0.0,
                                     self.initial_biases[-1] * 1e-9 * self.r * self.divider,
                                 )
-                                * (1.0 + DIVIDER_RESISTANCE / self.r)
+                                * (self.r + DIVIDER_RESISTANCE / 2.0)
                             ),
                         ),
                         np.zeros(task_dac.timing.samp_quant_samp_per_chan),

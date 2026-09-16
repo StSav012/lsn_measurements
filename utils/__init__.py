@@ -21,6 +21,7 @@ __all__ = [
     "drain_queue",
     "error",
     "get_local_ip",
+    "return_none",
     "silent_alive",
     "warning",
 ]
@@ -97,3 +98,7 @@ def all_equally_shaped(arrays: Iterable[np.ndarray]) -> bool:
         if s != a.shape:
             return False
     return True
+
+
+def return_none(c: Callable[[], Any]) -> None:
+    c()

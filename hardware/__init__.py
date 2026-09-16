@@ -76,6 +76,8 @@ VOLTAGE_GAIN: float = circuitry["VOLTAGE_GAIN"]
 DIVIDER: float = circuitry["DIVIDER"]
 DIVIDER_RESISTANCE: float = circuitry["DIVIDER_RESISTANCE"]
 
+RESET_DEVICES: bool = False
+
 system: Final[System] = System.local()
 
 
@@ -108,7 +110,7 @@ def find_device(**kwargs: object) -> Device:
     for device in system.devices:
         if all(getattr(device, key) == value for key, value in kwargs.items()):
             # Reset every device only once, even if a device is mentioned multiple times.
-            if not any(isinstance(o, Device) and device.name == o.name for o in globals().values()):
+            if RESET_DEVICES and not any(isinstance(o, Device) and device.name == o.name for o in globals().values()):
                 device.reset_device()
             return device
     raise LookupError(f"No device matching {kwargs} found")

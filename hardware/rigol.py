@@ -478,12 +478,41 @@ class DG1000Z(SCPIDevice):
             self.pulse: Final[DG1000Z._Source._Pulse] = DG1000Z._Source._Pulse(self.parent, prefix=self._prefix)
             self.voltage: Final[DG1000Z._Source._Voltage] = DG1000Z._Source._Voltage(self.parent, prefix=self._prefix)
 
+    class _Trigger(SCPIDeviceSubCategory):
+        delay: property = SCPIDeviceSubCategory.subproperty_by_command(
+            "state",
+            (float, "minimum", "maximum"),
+            doc="The burst delay of the specified channel.",
+        )
+
+        slope: property = SCPIDeviceSubCategory.subproperty_by_command(
+            "slope",
+            ("positive", "negative"),
+            doc="The edge type of the trigger input signal of the specified channel.",
+        )
+        source: property = SCPIDeviceSubCategory.subproperty_by_command(
+            "source",
+            ("internal", "external", "manual"),
+            doc="The  trigger source of the specified channel.",
+        )
+
+        def __init__(self, parent: SCPIDevice, channel: Literal[1, 2]) -> None:
+            super().__init__(parent, prefix=f":trigger{channel}")
+
+        def __call__(self) -> None:
+            self.issue("")
+
+        def immediate(self) -> None:
+            self.issue("immediate")
+
     def __init__(self, ip: str | None = None, reset: bool = True) -> None:
         super().__init__(ip, DG1000Z._PORT, expected=True, terminator=b"\n", reset=reset)
         self.output1: Final[DG1000Z._Output] = DG1000Z._Output(self, channel=1)
         self.source1: Final[DG1000Z._Source] = DG1000Z._Source(self, channel=1)
+        self.trigger1: Final[DG1000Z._Trigger] = DG1000Z._Trigger(self, channel=1)
         self.output2: Final[DG1000Z._Output] = DG1000Z._Output(self, channel=2)
         self.source2: Final[DG1000Z._Source] = DG1000Z._Source(self, channel=2)
+        self.trigger2: Final[DG1000Z._Trigger] = DG1000Z._Trigger(self, channel=2)
 
 
 if __name__ == "__main__":

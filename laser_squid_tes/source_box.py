@@ -63,8 +63,10 @@ class SourceBox(QGroupBox):
         self.spin_current_step.setOpts(**opts)
 
         layout: QFormLayout = QFormLayout()
-        layout.addRow(self.tr("Voltage:"), self.spin_voltage)
-        layout.addRow(self.tr("Current:"), self.spin_current)
+        bias_layout: QHBoxLayout = QHBoxLayout()
+        bias_layout.addWidget(self.spin_voltage)
+        bias_layout.addWidget(self.spin_current)
+        layout.addRow(self.tr("Bias:"), bias_layout)
         increment_layout: QHBoxLayout = QHBoxLayout()
         increment_layout.addWidget(self.spin_voltage_step)
         increment_layout.addWidget(self.spin_current_step)

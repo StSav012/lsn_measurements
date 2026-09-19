@@ -133,6 +133,8 @@ class GUI(QMainWindow):
 
         self.v: F64Array = np.empty((0, 0))
         self.v_to_average: F64Array = np.empty((0, 0))
+        self.measurement_start: datetime | None = None
+        self.measurement_finish: datetime | None = None
         self.data_saved: bool = True
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -640,7 +642,9 @@ $time""")
                 else:
                     with h5py.File(fn, "w") as f:
                         for k, v in datasets.items():
-                            f.create_dataset(k, data=v)
+                            f.create_dataset(k, data=v).attrs.update(
+                                getattr(self.line_dc, "attrs", self._params())
+                            )
             else:
                 np.savetxt(
                     fn,
@@ -714,6 +718,7 @@ $time""")
             if time_data is not None:
                 f.create_dataset("time", data=time_data)
             f.create_dataset("voltage", data=self.v_to_average)
+            f.attrs.update(getattr(self.line_dc, "attrs", self._params()))
 
         self.data_saved = True
 
@@ -774,29 +779,97 @@ $time""")
         self.check_zero_sources.setEnabled(True)
         self.button_start.setEnabled(True)
 
-    def _saving_path(self, template: str, now: datetime) -> Path:
-        path_parts: list[str] = list(
-            Path(
-                Template(template).safe_substitute(
+    def _str_params(self, now: datetime) -> dict[str, str]:
+        return {
+            **(
+                dict(
                     source_current=self.group_squid_source.current_text,
                     source_voltage=self.group_squid_source.voltage_text,
-                    aux_voltage=self.group_tes_source.voltage_text,
                     squid_current=self.group_squid_source.current_text,
                     squid_voltage=self.group_squid_source.voltage_text,
+                )
+                if self.group_squid_source.isChecked()
+                else {}
+            ),
+            **(
+                dict(
+                    aux_voltage=self.group_tes_source.voltage_text,
                     tes_voltage=self.group_tes_source.voltage_text,
                     tes_current=self.group_tes_source.current_text,
-                    pulse_width=self.spin_g_pulse_width.text(),
-                    pulse_voltage=self.spin_g_pulse_height.text(),
-                    pulse_height=self.spin_g_pulse_height.text(),
-                    pulse_period=self.spin_g_pulse_period.text(),
-                    averaging=str(self.v_to_average.shape[1]),
-                    sample_rate=self.spin_sample_rate.text(),
-                    now=now.isoformat().replace(":", "-"),
-                    today=now.date().isoformat(),
-                    time=now.time().isoformat().replace(":", "-"),
                 )
-            ).parts
-        )
+                if self.group_tes_source.isChecked()
+                else {}
+            ),
+            **dict(
+                pulse_width=self.spin_g_pulse_width.text(),
+                pulse_voltage=self.spin_g_pulse_height.text(),
+                pulse_height=self.spin_g_pulse_height.text(),
+                pulse_period=self.spin_g_pulse_period.text(),
+                averaging=str(self.v_to_average.shape[1]),
+                sample_rate=self.spin_sample_rate.text(),
+                now=now.isoformat().replace(":", "-"),
+                today=now.date().isoformat(),
+                time=now.time().isoformat().replace(":", "-"),
+            ),
+            **(
+                dict(
+                    measurement_start=self.measurement_start.isoformat().replace(":", "-"),
+                )
+                if self.measurement_start is not None
+                else {}
+            ),
+            **(
+                dict(
+                    measurement_end=self.measurement_finish.isoformat().replace(":", "-"),
+                    measurement_finish=self.measurement_finish.isoformat().replace(":", "-"),
+                )
+                if self.measurement_finish is not None
+                else {}
+            ),
+        }
+
+    def _params(self) -> dict[str, int | float | str]:
+        return {
+            **(
+                dict(
+                    squid_current=self.group_squid_source.current,
+                    squid_voltage=self.group_squid_source.voltage,
+                )
+                if self.group_squid_source.isChecked()
+                else {}
+            ),
+            **(
+                dict(
+                    tes_voltage=self.group_tes_source.voltage,
+                    tes_current=self.group_tes_source.current,
+                )
+                if self.group_tes_source.isChecked()
+                else {}
+            ),
+            **dict(
+                pulse_width=self.spin_g_pulse_width.value(),
+                pulse_height=self.spin_g_pulse_height.value(),
+                pulse_period=self.spin_g_pulse_period.value(),
+                sample_rate=self.spin_sample_rate.value(),
+            ),
+            **(
+                dict(
+                    measurement_start=self.measurement_start.isoformat(),
+                )
+                if self.measurement_start is not None
+                else {}
+            ),
+            **(
+                dict(
+                    measurement_finish=self.measurement_finish.isoformat(),
+                )
+                if self.measurement_finish is not None
+                else {}
+            ),
+        }
+
+    def _saving_path(self, template: str, now: datetime) -> Path:
+        path_parts: list[str] = list(Path(Template(template).safe_substitute(**self._str_params(now))).parts)
         for i, p in enumerate(path_parts.copy()):
             if "*" in p or "?" in p:
                 part_variants: list[Path] = list(Path(*path_parts[:i]).glob(p))
@@ -965,8 +1038,11 @@ class App(GUI):
             QCoreApplication.processEvents()
 
         self.g.output1.state = True
+        self.measurement_start = datetime.now()
+        self.measurement_finish = None
 
     def stop_measurement(self) -> None:
+        self.measurement_finish = datetime.now()
         self.trigger_timer.stop()
         self.acquisition_timer.stop()
         self.group_squid_source.can_make_step = False
@@ -1005,6 +1081,9 @@ class App(GUI):
             self.spin_sample_rate.blockSignals(False)
             if self._plot():
                 now: datetime = datetime.now()
+                self.measurement_finish = now
+                # noinspection unresolved-references
+                self.line_dc.attrs = self._params()
                 if self.check_saving.isChecked():
                     self.save_data(self.saving_path(now), all_lines=False)
                 if self.check_saving_averaging.isChecked():

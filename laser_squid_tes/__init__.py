@@ -93,6 +93,7 @@ class GUI(QMainWindow):
         self.acquisition_box: QDockWidget = QDockWidget(self)
         self.acquisition_box.setObjectName("acquisition_box")
         self.combo_data_channel: pg.ComboBox = pg.ComboBox(self.acquisition_box)
+        self.spin_voltage_gain: pg.SpinBox = pg.SpinBox(self.acquisition_box)
         self.combo_trigger_channel: pg.ComboBox = pg.ComboBox(self.acquisition_box)
         self.spin_trigger_level: pg.SpinBox = pg.SpinBox(self.acquisition_box)
         self.combo_trigger_edge: pg.ComboBox = pg.ComboBox(self.acquisition_box)
@@ -172,13 +173,22 @@ class GUI(QMainWindow):
 
         opts: dict[str, bool | str | int | float]
         opts = dict(
-            suffix=self.tr("V"),
-            siPrefix=True,
-            decimals=3,
+            siPrefix=False,
+            decimals=0,
             dec=True,
             compactHeight=False,
-            format="{scaledValue:.{decimals}f}{suffixGap}{siPrefix}{suffix}",
-            scaleAtZero=1.0,
+            format="{scaledValue:.{decimals}f}",
+        )
+        self.spin_voltage_gain.setOpts(**opts)
+        self.spin_voltage_gain.setRange(1.0, 1e6)
+        opts.update(
+            dict(
+                suffix=self.tr("V"),
+                siPrefix=True,
+                decimals=3,
+                format="{scaledValue:.{decimals}f}{suffixGap}{siPrefix}{suffix}",
+                scaleAtZero=1.0,
+            )
         )
         self.spin_trigger_level.setOpts(**opts)
         self.spin_g_pulse_height.setOpts(**opts)
@@ -302,6 +312,7 @@ class GUI(QMainWindow):
 
         acquisition_layout: QFormLayout = QFormLayout()
         acquisition_layout.addRow(self.tr("Data channel:"), self.combo_data_channel)
+        acquisition_layout.addRow(self.tr("Voltage gain:"), self.spin_voltage_gain)
         acquisition_layout.addRow(self.tr("Trigger channel:"), self.combo_trigger_channel)
         acquisition_layout.addRow(self.tr("Trigger level:"), self.spin_trigger_level)
         acquisition_layout.addRow(self.tr("Trigger edge:"), self.combo_trigger_edge)
@@ -349,6 +360,7 @@ $pulse_height
 $pulse_period
 $averaging
 $sample_rate
+$voltage_gain
 $now
 $today
 $time""")
@@ -367,7 +379,9 @@ $tes_voltage
 $pulse_width
 $pulse_height
 $pulse_period
+$averaging
 $sample_rate
+$voltage_gain
 $now
 $today
 $time""")
@@ -424,6 +438,7 @@ $time""")
             self.combo_data_channel.setText(
                 self.settings.value("dataChannel", self.combo_data_channel.currentText(), str),
             )
+        self.spin_voltage_gain.setValue(self.settings.value("voltageGain", 1000.0, float))
         with suppress(ValueError):
             # `ValueError` might occur when there is no such channel present
             self.combo_trigger_channel.setText(
@@ -496,6 +511,7 @@ $time""")
 
         self.settings.beginGroup("acquisition")
         self.settings.setValue("dataChannel", self.combo_data_channel.currentText())
+        self.settings.setValue("voltageGain", self.spin_voltage_gain.value())
         self.settings.setValue("triggerChannel", self.combo_trigger_channel.currentText())
         self.settings.setValue("triggerLevel", self.spin_trigger_level.value())
         self.settings.setValue("triggerEdge", self.combo_trigger_edge.value())
@@ -642,9 +658,7 @@ $time""")
                 else:
                     with h5py.File(fn, "w") as f:
                         for k, v in datasets.items():
-                            f.create_dataset(k, data=v).attrs.update(
-                                getattr(self.line_dc, "attrs", self._params())
-                            )
+                            f.create_dataset(k, data=v).attrs.update(getattr(self.line_dc, "attrs", self._params()))
             else:
                 np.savetxt(
                     fn,
@@ -753,6 +767,7 @@ $time""")
         self.combo_data_channel.setDisabled(True)
         self.combo_trigger_channel.setDisabled(True)
         self.spin_sample_rate.setDisabled(True)
+        self.spin_voltage_gain.setDisabled(True)
         self.spin_time_span.setDisabled(True)
         self.spin_g_pulse_height.setDisabled(True)
         self.spin_g_pulse_width.setDisabled(True)
@@ -771,6 +786,7 @@ $time""")
         self.combo_data_channel.setEnabled(True)
         self.combo_trigger_channel.setEnabled(True)
         self.spin_sample_rate.setEnabled(True)
+        self.spin_voltage_gain.setEnabled(True)
         self.spin_time_span.setEnabled(True)
         self.spin_g_pulse_height.setEnabled(True)
         self.spin_g_pulse_width.setEnabled(True)
@@ -807,6 +823,7 @@ $time""")
                 pulse_period=self.spin_g_pulse_period.text(),
                 averaging=str(self.v_to_average.shape[1]),
                 sample_rate=self.spin_sample_rate.text(),
+                voltage_gain=self.spin_voltage_gain.text(),
                 now=now.isoformat().replace(":", "-"),
                 today=now.date().isoformat(),
                 time=now.time().isoformat().replace(":", "-"),
@@ -851,6 +868,7 @@ $time""")
                 pulse_height=self.spin_g_pulse_height.value(),
                 pulse_period=self.spin_g_pulse_period.value(),
                 sample_rate=self.spin_sample_rate.value(),
+                voltage_gain=self.spin_voltage_gain.value(),
             ),
             **(
                 dict(
@@ -1114,6 +1132,7 @@ class App(GUI):
     def _plot(self) -> bool:
         done: bool = False
         sample_rate: float = self.spin_sample_rate.value()
+        voltage_gain: float = self.spin_voltage_gain.value()
         trigger_level: float = self.spin_trigger_level.value()
         data_index: int = int(self.combo_trigger_channel.currentIndex() < self.combo_data_channel.currentIndex())
         trigger_channel_index: int = int(
@@ -1167,7 +1186,7 @@ class App(GUI):
                 and trigger_point + stop_point < v.shape[1]
                 and t.shape[0] + trigger_point < v.shape[1] > 0
             ):
-                __v = v[data_index, trigger_point + start_point : trigger_point + stop_point]
+                __v = v[data_index, trigger_point + start_point : trigger_point + stop_point] / voltage_gain
                 self.v = self.v[:, trigger_point + stop_point :]
                 triggers = triggers[trigger_point_index + 1 :]
                 trigger_point_index = 0

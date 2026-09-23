@@ -217,7 +217,7 @@ class GUI(QMainWindow):
         opts.update(
             dict(
                 decimals=2,
-                scaleAtZero=0.001,
+                scaleAtZero=1e-9,
             )
         )
         self.spin_g_pulse_width.setOpts(**opts)
@@ -225,6 +225,7 @@ class GUI(QMainWindow):
         opts.update(
             dict(
                 decimals=3,
+                scaleAtZero=1e-3,
             )
         )
         self.spin_g_pulse_period.setOpts(**opts)

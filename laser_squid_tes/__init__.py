@@ -216,7 +216,7 @@ class GUI(QMainWindow):
         self.spin_source_delay.setMinimum(0.0)
         opts.update(
             dict(
-                decimals=2,
+                decimals=3,
                 scaleAtZero=1e-9,
             )
         )
@@ -224,7 +224,6 @@ class GUI(QMainWindow):
         self.spin_g_pulse_width.setMinimum(20e-9)
         opts.update(
             dict(
-                decimals=3,
                 scaleAtZero=1e-3,
             )
         )
@@ -471,6 +470,7 @@ $time""")
         self.settings.beginGroup("generator")
         self.spin_g_pulse_height.setValue(self.settings.value("pulseHeight", 3.0, float))
         self.spin_g_pulse_width.setValue(self.settings.value("pulseWidth", 1e-6, float))
+        self.spin_g_pulse_width.setDecimals(0 if self.spin_g_pulse_width.value() < 1e-6 else 3)
         self.spin_g_pulse_period.setValue(self.settings.value("pulsePeriod", self.spin_time_span.value(), float))
         self.spin_g_pulse_period.setDecimals(0 if self.spin_g_pulse_period.value() < 1.0 else 3)
         self.settings.endGroup()
@@ -947,6 +947,7 @@ class App(GUI):
     def on_spin_g_pulse_width_value_changed(self, value: float) -> None:
         self.g.source1.function.pulse.period = max(2.0 * value, 4.0 / self.spin_sample_rate.value())
         self.g.source1.function.pulse.width = value
+        self.spin_g_pulse_width.setDecimals(0 if value < 1e-6 else 3)
         self.v_to_average = np.empty((0, 0))
         self.label_stats_averages.clear()
         if self.measurement is None:

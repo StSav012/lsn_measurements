@@ -44,6 +44,7 @@ from hardware import device_adc
 from hardware.rigol import DG1000Z
 from utils import return_none
 
+from .grid_form_layout import GridFormLayout
 from .noise_measurement import NoiseMeasurement
 from .source_box import SourceBox
 
@@ -68,12 +69,12 @@ class GUI(QMainWindow):
         self.figure_dc: pg.PlotWidget = pg.PlotWidget(self)
         self.canvas_dc: pg.PlotItem = self.figure_dc.getPlotItem()
         self.line_dc_without_averaging: pg.PlotDataItem = self.canvas_dc.plot(np.empty(0), pen="gray")
-        self.line_dc: pg.PlotDataItem = self.canvas_dc.plot(np.empty(0), pen=color)
+        self.line_averaged_dc: pg.PlotDataItem = self.canvas_dc.plot(np.empty(0), pen=color)
 
         self.figure_ac: pg.PlotWidget = pg.PlotWidget(self)
         self.canvas_ac: pg.PlotItem = self.figure_ac.getPlotItem()
         self.line_ac_without_averaging: pg.PlotDataItem = self.canvas_ac.plot(np.empty(0), pen="gray")
-        self.line_ac: pg.PlotDataItem = self.canvas_ac.plot(np.empty(0), pen=color)
+        self.line_averaged_ac: pg.PlotDataItem = self.canvas_ac.plot(np.empty(0), pen=color)
 
         self.menu_bar: QMenuBar = QMenuBar(self)
         self.menu_file: QMenu = self.menu_bar.addMenu(self.tr("&File"))
@@ -110,9 +111,12 @@ class GUI(QMainWindow):
         self.stats_box: QDockWidget = QDockWidget(self)
         self.stats_box.setObjectName("stats_box")
         self.label_stats_averages: QLabel = QLabel(self.stats_box)
-        self.label_stats_noise: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
-        self.label_stats_magnitude: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
-        self.label_stats_area: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
+        self.label_stats_noise_without_averaging: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
+        self.label_stats_magnitude_without_averaging: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
+        self.label_stats_area_without_averaging: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
+        self.label_stats_noise_averaged: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
+        self.label_stats_magnitude_averaged: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
+        self.label_stats_area_averaged: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
 
         self.saving_box: QDockWidget = QDockWidget(self)
         self.saving_box.setObjectName("saving_box")
@@ -237,13 +241,21 @@ class GUI(QMainWindow):
 
         self.spin_averaging.setRange(1, 999_999)
 
-        self.label_stats_noise.suffix = self.tr("V")
-        self.label_stats_magnitude.suffix = self.tr("V")
-        self.label_stats_area.suffix = self.tr("V×s")
+        self.label_stats_noise_without_averaging.suffix = self.tr("V")
+        self.label_stats_magnitude_without_averaging.suffix = self.tr("V")
+        self.label_stats_area_without_averaging.suffix = self.tr("V×s")
+        self.label_stats_noise_averaged.suffix = self.tr("V")
+        self.label_stats_magnitude_averaged.suffix = self.tr("V")
+        self.label_stats_area_averaged.suffix = self.tr("V×s")
         self.label_stats_averages.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        self.label_stats_noise.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        self.label_stats_magnitude.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        self.label_stats_area.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.label_stats_noise_without_averaging.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.label_stats_magnitude_without_averaging.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextBrowserInteraction
+        )
+        self.label_stats_area_without_averaging.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.label_stats_noise_averaged.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.label_stats_magnitude_averaged.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.label_stats_area_averaged.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
 
         self.figure_dc.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.canvas_dc.setLabels(
@@ -337,11 +349,15 @@ class GUI(QMainWindow):
         self.generator_box.setAllowedAreas(Qt.DockWidgetArea.AllDockWidgetAreas)
         self.generator_box.setWindowTitle(self.tr("Generator"))
 
-        stats_layout: QFormLayout = QFormLayout()
+        stats_layout: GridFormLayout = GridFormLayout()
         stats_layout.addRow(self.tr("Averages:"), self.label_stats_averages)
-        stats_layout.addRow(self.tr("Noise:"), self.label_stats_noise)
-        stats_layout.addRow(self.tr("Magnitude:"), self.label_stats_magnitude)
-        stats_layout.addRow(self.tr("Area:"), self.label_stats_area)
+        stats_layout.addRow(
+            self.tr("Noise:"), self.label_stats_noise_averaged, self.label_stats_noise_without_averaging
+        )
+        stats_layout.addRow(
+            self.tr("Magnitude:"), self.label_stats_magnitude_averaged, self.label_stats_magnitude_without_averaging
+        )
+        stats_layout.addRow(self.tr("Area:"), self.label_stats_area_averaged, self.label_stats_area_without_averaging)
         stats_box_widget: QWidget = QWidget(self.stats_box)
         stats_box_widget.setLayout(stats_layout)
         self.stats_box.setWidget(stats_box_widget)
@@ -586,7 +602,7 @@ $time""")
             )
 
     def save_data(self, fn: str | os.PathLike[str] = "", *, all_lines: bool = False) -> None:
-        dataset: list[F64Array | None] = list(self.line_dc.getOriginalDataset())
+        dataset: list[F64Array | None] = list(self.line_averaged_dc.getOriginalDataset())
         if any(_d is None for _d in dataset):
             QMessageBox.warning(self, self.tr("No Data"), self.tr("No data to save."))
             return
@@ -659,7 +675,9 @@ $time""")
                 else:
                     with h5py.File(fn, "w") as f:
                         for k, v in datasets.items():
-                            f.create_dataset(k, data=v).attrs.update(getattr(self.line_dc, "attrs", self._params()))
+                            f.create_dataset(k, data=v).attrs.update(
+                                getattr(self.line_averaged_dc, "attrs", self._params())
+                            )
             else:
                 np.savetxt(
                     fn,
@@ -720,7 +738,7 @@ $time""")
         self.setDisabled(True)
 
         with h5py.File(fn, "w") as f:
-            time_data: F64Array | None = self.line_dc.getOriginalDataset()[0]
+            time_data: F64Array | None = self.line_averaged_dc.getOriginalDataset()[0]
             if time_data is None:
                 # last resort
                 time_data = np.linspace(
@@ -733,7 +751,7 @@ $time""")
             if time_data is not None:
                 f.create_dataset("time", data=time_data)
             f.create_dataset("voltage", data=self.v_to_average)
-            f.attrs.update(getattr(self.line_dc, "attrs", self._params()))
+            f.attrs.update(getattr(self.line_averaged_dc, "attrs", self._params()))
 
         self.data_saved = True
 
@@ -745,22 +763,25 @@ $time""")
     @Slot()
     def on_canvas_clear_triggered(self) -> None:
         for line in self.canvas_dc.listDataItems():
-            if line is self.line_dc or line is self.line_dc_without_averaging:
+            if line is self.line_averaged_dc or line is self.line_dc_without_averaging:
                 line.setData([], [])
             else:
                 self.canvas_dc.removeItem(line)
         self.canvas_dc.avgCurves.clear()
         for line in self.canvas_ac.listDataItems():
-            if line is self.line_ac or line is self.line_ac_without_averaging:
+            if line is self.line_averaged_ac or line is self.line_ac_without_averaging:
                 line.setData([], [])
             else:
                 self.canvas_ac.removeItem(line)
         self.canvas_ac.avgCurves.clear()
         self.v_to_average = np.empty((0, 0))
         self.label_stats_averages.clear()
-        self.label_stats_noise.clear()
-        self.label_stats_magnitude.clear()
-        self.label_stats_area.clear()
+        self.label_stats_noise_without_averaging.clear()
+        self.label_stats_magnitude_without_averaging.clear()
+        self.label_stats_area_without_averaging.clear()
+        self.label_stats_noise_averaged.clear()
+        self.label_stats_magnitude_averaged.clear()
+        self.label_stats_area_averaged.clear()
 
     @Slot()
     def on_button_start_clicked(self) -> None:
@@ -778,9 +799,9 @@ $time""")
         self.spin_idle_delay.setDisabled(True)
         self.spin_source_delay.setDisabled(True)
         self.button_stop.setEnabled(True)
-        self.line_dc.setData([], [])
+        self.line_averaged_dc.setData([], [])
         self.line_dc_without_averaging.setData([], [])
-        self.line_ac.setData([], [])
+        self.line_averaged_ac.setData([], [])
         self.line_ac_without_averaging.setData([], [])
 
     @Slot()
@@ -1107,7 +1128,7 @@ class App(GUI):
                 now: datetime = datetime.now()
                 self.measurement_finish = now
                 # noinspection unresolved-references
-                self.line_dc.attrs = self._params()
+                self.line_averaged_dc.attrs = self._params()
                 if self.check_saving.isChecked():
                     self.save_data(self.saving_path(now), all_lines=False)
                 if self.check_saving_averaging.isChecked():
@@ -1122,11 +1143,11 @@ class App(GUI):
                     import random
 
                     c: QColor = pg.functions.intColor(random.randint(0, 128), hues=32, values=4)
-                    self.line_dc = self.canvas_dc.plot(
+                    self.line_averaged_dc = self.canvas_dc.plot(
                         np.empty(0),
                         pen=c,
                     )
-                    self.line_ac = self.canvas_ac.plot(
+                    self.line_averaged_ac = self.canvas_ac.plot(
                         np.empty(0),
                         pen=c,
                     )
@@ -1202,6 +1223,19 @@ class App(GUI):
                     __t = __t[: __v.shape[0]]
                 self.line_dc_without_averaging.setData(__t, __v)
                 self.line_ac_without_averaging.setData(__t, __v - np.nanmedian(__v))
+                if __v.shape[0] > 6:
+                    v_1: F64Array = __v[: __v.shape[0] // 3]
+                    v_2: F64Array = __v[__v.shape[0] // 3 :]
+                    noise: np.float64 = np.nanstd(v_1, dtype=np.float64)
+                    self.label_stats_noise_without_averaging.setValue(noise)
+                    self.label_stats_magnitude_without_averaging.setValue(np.ptp(v_2) - 2.0 * noise)
+                    self.label_stats_area_without_averaging.setValue(
+                        (np.nanmean(v_2) - np.nanmean(v_1)) * (t[-1] - t[0])
+                    )
+                else:
+                    self.label_stats_noise_without_averaging.clear()
+                    self.label_stats_magnitude_without_averaging.clear()
+                    self.label_stats_area_without_averaging.clear()
             else:
                 break
         self.label_stats_averages.setNum(self.v_to_average.shape[1] if self.v_to_average.ndim > 1 else 0)
@@ -1211,18 +1245,18 @@ class App(GUI):
             if t.shape[0] and __v.shape[0]:
                 if t.shape[0] > __v.shape[0]:
                     t = t[: __v.shape[0]]
-                self.line_dc.setData(t, __v)  # - offsets[self.combo_data_channel.currentText()],
-                self.line_ac.setData(t, __v - np.nanmedian(__v))
+                self.line_averaged_dc.setData(t, __v)  # - offsets[self.combo_data_channel.currentText()],
+                self.line_averaged_ac.setData(t, __v - np.nanmedian(__v))
                 if __v.shape[0] > 6:
                     v_1: F64Array = __v[: __v.shape[0] // 3]
                     v_2: F64Array = __v[__v.shape[0] // 3 :]
                     noise: np.float64 = np.nanstd(v_1, dtype=np.float64)
-                    self.label_stats_noise.setValue(noise)
-                    self.label_stats_magnitude.setValue(np.ptp(v_2) - 2.0 * noise)
-                    self.label_stats_area.setValue((np.nanmean(v_2) - np.nanmean(v_1)) * (t[-1] - t[0]))
+                    self.label_stats_noise_averaged.setValue(noise)
+                    self.label_stats_magnitude_averaged.setValue(np.ptp(v_2) - 2.0 * noise)
+                    self.label_stats_area_averaged.setValue((np.nanmean(v_2) - np.nanmean(v_1)) * (t[-1] - t[0]))
                 else:
-                    self.label_stats_noise.clear()
-                    self.label_stats_magnitude.clear()
-                    self.label_stats_area.clear()
+                    self.label_stats_noise_averaged.clear()
+                    self.label_stats_magnitude_averaged.clear()
+                    self.label_stats_area_averaged.clear()
 
         return done

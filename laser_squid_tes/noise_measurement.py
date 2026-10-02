@@ -92,13 +92,18 @@ class NoiseMeasurement(Thread):
             number_of_channels: int = task_adc.number_of_channels
             sample_clock_rate: float = task_adc.timing.samp_clk_rate
 
+            data: F64Array = np.empty((number_of_channels, task_adc.timing.samp_quant_samp_per_chan), dtype=np.float64)
+
             def reading_task_callback(
                 _task_idx: int,
                 _event_type: int,
                 num_samples: int,
                 _callback_data: object,
             ) -> Literal[0]:
-                data: F64Array = np.empty((number_of_channels, num_samples), dtype=np.float64)
+                nonlocal data
+
+                if data.shape != (number_of_channels, num_samples):
+                    data = np.empty((number_of_channels, num_samples), dtype=np.double)
                 with suppress(DaqReadError):
                     adc_stream.read_many_sample(data, num_samples)
                     self.results_queue.put((sample_clock_rate, data))

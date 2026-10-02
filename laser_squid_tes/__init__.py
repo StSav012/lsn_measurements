@@ -114,9 +114,11 @@ class GUI(QMainWindow):
         self.stats_box: QDockWidget = QDockWidget(self)
         self.stats_box.setObjectName("stats_box")
         self.label_stats_averages: QLabel = QLabel(self.stats_box)
+        self.label_stats_base_without_averaging: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
         self.label_stats_noise_without_averaging: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
         self.label_stats_magnitude_without_averaging: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
         self.label_stats_area_without_averaging: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
+        self.label_stats_base_averaged: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
         self.label_stats_noise_averaged: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
         self.label_stats_magnitude_averaged: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
         self.label_stats_area_averaged: pg.ValueLabel = pg.ValueLabel(self.stats_box, siPrefix=True)
@@ -244,18 +246,22 @@ class GUI(QMainWindow):
 
         self.spin_averaging.setRange(1, 999_999)
 
+        self.label_stats_base_without_averaging.suffix = self.tr("V")
         self.label_stats_noise_without_averaging.suffix = self.tr("V")
         self.label_stats_magnitude_without_averaging.suffix = self.tr("V")
         self.label_stats_area_without_averaging.suffix = self.tr("V×s")
+        self.label_stats_base_averaged.suffix = self.tr("V")
         self.label_stats_noise_averaged.suffix = self.tr("V")
         self.label_stats_magnitude_averaged.suffix = self.tr("V")
         self.label_stats_area_averaged.suffix = self.tr("V×s")
         self.label_stats_averages.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.label_stats_base_without_averaging.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.label_stats_noise_without_averaging.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.label_stats_magnitude_without_averaging.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextBrowserInteraction
         )
         self.label_stats_area_without_averaging.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
+        self.label_stats_base_averaged.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.label_stats_noise_averaged.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.label_stats_magnitude_averaged.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
         self.label_stats_area_averaged.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
@@ -356,6 +362,7 @@ class GUI(QMainWindow):
 
         stats_layout: GridFormLayout = GridFormLayout()
         stats_layout.addRow(self.tr("Averages:"), self.label_stats_averages)
+        stats_layout.addRow(self.tr("Base:"), self.label_stats_base_averaged, self.label_stats_base_without_averaging)
         stats_layout.addRow(
             self.tr("Noise:"), self.label_stats_noise_averaged, self.label_stats_noise_without_averaging
         )
@@ -792,9 +799,11 @@ $time""")
         self.canvas_ac.avgCurves.clear()
         self.v_to_average = np.empty((0, 0))
         self.label_stats_averages.clear()
+        self.label_stats_base_without_averaging.clear()
         self.label_stats_noise_without_averaging.clear()
         self.label_stats_magnitude_without_averaging.clear()
         self.label_stats_area_without_averaging.clear()
+        self.label_stats_base_averaged.clear()
         self.label_stats_noise_averaged.clear()
         self.label_stats_magnitude_averaged.clear()
         self.label_stats_area_averaged.clear()
@@ -1266,13 +1275,14 @@ class App(GUI):
                 if __v.shape[0] > 6:
                     v_1: F64Array = __v[: __v.shape[0] // 2]
                     v_2: F64Array = __v[__v.shape[0] // 2 :]
+                    base: np.float64 = np.nanmean(v_1, dtype=np.float64)
                     noise: np.float64 = np.nanstd(v_1, dtype=np.float64)
+                    self.label_stats_base_without_averaging.setValue(base)
                     self.label_stats_noise_without_averaging.setValue(noise)
                     self.label_stats_magnitude_without_averaging.setValue(np.ptp(v_2) - 2.0 * noise)
-                    self.label_stats_area_without_averaging.setValue(
-                        (np.nanmean(v_2) - np.nanmean(v_1)) * (t[-1] - t[0])
-                    )
+                    self.label_stats_area_without_averaging.setValue((np.nanmean(v_2) - base) * (t[-1] - t[0]))
                 else:
+                    self.label_stats_base_without_averaging.clear()
                     self.label_stats_noise_without_averaging.clear()
                     self.label_stats_magnitude_without_averaging.clear()
                     self.label_stats_area_without_averaging.clear()
@@ -1290,11 +1300,14 @@ class App(GUI):
                 if __v.shape[0] > 6:
                     v_1: F64Array = __v[: __v.shape[0] // 2]
                     v_2: F64Array = __v[__v.shape[0] // 2 :]
+                    base: np.float64 = np.nanmean(v_1, dtype=np.float64)
                     noise: np.float64 = np.nanstd(v_1, dtype=np.float64)
+                    self.label_stats_base_averaged.setValue(base)
                     self.label_stats_noise_averaged.setValue(noise)
                     self.label_stats_magnitude_averaged.setValue(np.ptp(v_2) - 2.0 * noise)
-                    self.label_stats_area_averaged.setValue((np.nanmean(v_2) - np.nanmean(v_1)) * (t[-1] - t[0]))
+                    self.label_stats_area_averaged.setValue((np.nanmean(v_2) - base) * (t[-1] - t[0]))
                 else:
+                    self.label_stats_base_averaged.clear()
                     self.label_stats_noise_averaged.clear()
                     self.label_stats_magnitude_averaged.clear()
                     self.label_stats_area_averaged.clear()

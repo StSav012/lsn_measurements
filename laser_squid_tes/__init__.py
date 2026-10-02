@@ -51,6 +51,8 @@ from .source_box import SourceBox
 type F64Array = NDArray[np.float64]
 type I64Array = NDArray[np.int64]
 
+__all__ = ["App"]
+
 
 color: QColor = QColor(Qt.GlobalColor.blue).lighter()
 
@@ -85,6 +87,7 @@ class GUI(QMainWindow):
 
         self.group_squid_source: SourceBox = SourceBox(self.settings, ("sources", "squid"), self.source_box)
         self.group_tes_source: SourceBox = SourceBox(self.settings, ("sources", "tes"), self.source_box)
+        self.group_coil_source: SourceBox = SourceBox(self.settings, ("sources", "coil"), self.source_box)
 
         self.spin_idle_delay: pg.SpinBox = pg.SpinBox(self.source_box)
         self.spin_source_delay: pg.SpinBox = pg.SpinBox(self.source_box)
@@ -311,6 +314,8 @@ class GUI(QMainWindow):
         source_layout.addRow(self.group_squid_source)
         self.group_tes_source.setTitle(self.tr("&TES Source"))
         source_layout.addRow(self.group_tes_source)
+        self.group_coil_source.setTitle(self.tr("&Coil Source"))
+        source_layout.addRow(self.group_coil_source)
 
         source_layout.addWidget(self.check_zero_sources)
         source_layout.addRow(self.tr("Delay before source set:"), self.spin_idle_delay)
@@ -370,7 +375,10 @@ class GUI(QMainWindow):
         self.path_saving.setToolTip("""Use following placeholders:
 $squid_current
 $squid_voltage
+$tes_current
 $tes_voltage
+$coil_current
+$coil_voltage
 $pulse_width
 $pulse_height
 $pulse_period
@@ -392,6 +400,8 @@ $squid_current
 $squid_voltage
 $tes_current
 $tes_voltage
+$coil_current
+$coil_voltage
 $pulse_width
 $pulse_height
 $pulse_period
@@ -476,6 +486,7 @@ $time""")
 
         self.group_squid_source.load_settings()
         self.group_tes_source.load_settings()
+        self.group_coil_source.load_settings()
 
         self.settings.beginGroup("sources")
         self.check_zero_sources.setChecked(self.settings.value("zeroSources", False, bool))
@@ -498,7 +509,8 @@ $time""")
                 os.path.join(
                     self.settings.value("saveDirectory", "", str),
                     "SQUID bias = $squid_current = $squid_voltage, "
-                    "TES bias = $tes_voltage, "
+                    "TES bias = $tes_current = $tes_voltage, "
+                    "coil bias = $coil_current = $coil_voltage, "
                     "pulse = $pulse_width × $pulse_height, "
                     "averaging = $averaging"
                     ".csv",
@@ -513,6 +525,7 @@ $time""")
                     self.settings.value("saveDirectory", "", str),
                     "SQUID bias = $squid_current = $squid_voltage, "
                     "TES bias = $tes_current = $tes_voltage, "
+                    "coil bias = $coil_current = $coil_voltage, "
                     "pulse = $pulse_width × $pulse_height, "
                     "averaging = $averaging"
                     ".hdf5",
@@ -544,6 +557,7 @@ $time""")
         self.settings.endGroup()
         self.group_squid_source.save_settings()
         self.group_tes_source.save_settings()
+        self.group_coil_source.save_settings()
 
         self.settings.beginGroup("generator")
         self.settings.setValue("pulseHeight", self.spin_g_pulse_height.value())
@@ -616,6 +630,8 @@ $time""")
                     f"SQUID bias = {self.group_squid_source.current_text} = {self.group_squid_source.voltage_text}, "
                     * (not all_lines)
                     + f"TES bias = {self.group_tes_source.current_text} = {self.group_tes_source.voltage_text}, "
+                    * (not all_lines)
+                    + f"coil bias = {self.group_coil_source.current_text} = {self.group_coil_source.voltage_text}, "
                     * (not all_lines)
                     + f"pulse = {self.spin_g_pulse_width.text()} × {self.spin_g_pulse_height.text()}, "
                     + f"averaging = {self.v_to_average.shape[1]}"
@@ -795,6 +811,7 @@ $time""")
         self.spin_g_pulse_width.setDisabled(True)
         self.group_squid_source.setDisabled(True)
         self.group_tes_source.setDisabled(True)
+        self.group_coil_source.setDisabled(True)
         self.check_zero_sources.setDisabled(True)
         self.spin_idle_delay.setDisabled(True)
         self.spin_source_delay.setDisabled(True)
@@ -816,6 +833,7 @@ $time""")
         self.spin_g_pulse_width.setEnabled(True)
         self.group_squid_source.setEnabled(True)
         self.group_tes_source.setEnabled(True)
+        self.group_coil_source.setEnabled(True)
         self.check_zero_sources.setEnabled(True)
         self.spin_idle_delay.setEnabled(True)
         self.spin_source_delay.setEnabled(True)
@@ -840,6 +858,14 @@ $time""")
                     tes_current=self.group_tes_source.current_text,
                 )
                 if self.group_tes_source.isChecked()
+                else {}
+            ),
+            **(
+                dict(
+                    coil_voltage=self.group_coil_source.voltage_text,
+                    coil_current=self.group_coil_source.current_text,
+                )
+                if self.group_coil_source.isChecked()
                 else {}
             ),
             **dict(
@@ -887,6 +913,14 @@ $time""")
                     tes_current=self.group_tes_source.current,
                 )
                 if self.group_tes_source.isChecked()
+                else {}
+            ),
+            **(
+                dict(
+                    coil_voltage=self.group_coil_source.voltage,
+                    coil_current=self.group_coil_source.current,
+                )
+                if self.group_coil_source.isChecked()
                 else {}
             ),
             **dict(
@@ -1061,9 +1095,10 @@ class App(GUI):
             self.trigger_timer.stop()
         self.acquisition_timer.start()
 
-        sources: dict[PhysicalChannel, float] = {
+        sources: dict[PhysicalChannel | str, float] = {
             **self.group_squid_source.output,
             **self.group_tes_source.output,
+            **self.group_coil_source.output,
         }
 
         self.measurement = NoiseMeasurement(
@@ -1092,6 +1127,7 @@ class App(GUI):
         self.acquisition_timer.stop()
         self.group_squid_source.can_make_step = False
         self.group_tes_source.can_make_step = False
+        self.group_coil_source.can_make_step = False
         self.g.output1.state = False
         while not self.g.opc:
             QCoreApplication.processEvents()
@@ -1133,7 +1169,11 @@ class App(GUI):
                     self.save_data(self.saving_path(now), all_lines=False)
                 if self.check_saving_averaging.isChecked():
                     self.save_averaging_data(self.saving_averaging_path(now))
-                if self.group_squid_source.make_step() or self.group_tes_source.make_step():
+                if (
+                    self.group_squid_source.make_step()
+                    or self.group_tes_source.make_step()
+                    or self.group_coil_source.make_step()
+                ):
                     if self.measurement is not None:
                         self.measurement.stop()
                         self.measurement.join()
@@ -1224,8 +1264,8 @@ class App(GUI):
                 self.line_dc_without_averaging.setData(__t, __v)
                 self.line_ac_without_averaging.setData(__t, __v - np.nanmedian(__v))
                 if __v.shape[0] > 6:
-                    v_1: F64Array = __v[: __v.shape[0] // 3]
-                    v_2: F64Array = __v[__v.shape[0] // 3 :]
+                    v_1: F64Array = __v[: __v.shape[0] // 2]
+                    v_2: F64Array = __v[__v.shape[0] // 2 :]
                     noise: np.float64 = np.nanstd(v_1, dtype=np.float64)
                     self.label_stats_noise_without_averaging.setValue(noise)
                     self.label_stats_magnitude_without_averaging.setValue(np.ptp(v_2) - 2.0 * noise)
@@ -1248,8 +1288,8 @@ class App(GUI):
                 self.line_averaged_dc.setData(t, __v)  # - offsets[self.combo_data_channel.currentText()],
                 self.line_averaged_ac.setData(t, __v - np.nanmedian(__v))
                 if __v.shape[0] > 6:
-                    v_1: F64Array = __v[: __v.shape[0] // 3]
-                    v_2: F64Array = __v[__v.shape[0] // 3 :]
+                    v_1: F64Array = __v[: __v.shape[0] // 2]
+                    v_2: F64Array = __v[__v.shape[0] // 2 :]
                     noise: np.float64 = np.nanstd(v_1, dtype=np.float64)
                     self.label_stats_noise_averaged.setValue(noise)
                     self.label_stats_magnitude_averaged.setValue(np.ptp(v_2) - 2.0 * noise)

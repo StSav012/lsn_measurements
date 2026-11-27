@@ -17,3 +17,5 @@ class GridFormLayout(QGridLayout):
         for column, widget in enumerate(widgets, start=1):
             self.addWidget(widget, row_count, column)
         self.setColumnStretch(0, 0)
+        for column in range(1, self.columnCount()):
+            self.setColumnStretch(column, 1)

@@ -16,8 +16,8 @@ dependencies = [
 
     # for communication with hardware
     "netifaces",
-    "requests>=2.33.0",
-    "nidaqmx>=1.0.0",
+    "requests>=2.34.2",
+    "nidaqmx>=1.6.0",
     "pyserial",
     "PyVISA",
     "python-vxi11",
@@ -33,9 +33,9 @@ formatting = [
     'ruff<0.4.3; platform_system=="Windows" and platform_release<"10"',
     'ruff; platform_system!="Windows" or platform_release>="10"',
 ]
-pyside6 = ['PySide6_Essentials >=6.1, !=6.8.0, !=6.8.0.1']
+pyside6 = ['PySide6_Essentials >=6.6.3.1, !=6.8.0, !=6.8.0.1, !=6.9.1']
 pyqt5 = ['PyQt5 >=5.15']
-pyqt6 = ['PyQt6 >=6.1']
+pyqt6 = ['PyQt6 >=6.6.3.1']
 
 [tool.black]
 line-length = 120

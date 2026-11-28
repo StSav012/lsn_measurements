@@ -5,7 +5,7 @@ from threading import Event, Thread
 from typing import Final, Literal
 
 import numpy as np
-from nidaqmx.constants import AcquisitionType
+from nidaqmx.constants import WAIT_INFINITELY, AcquisitionType
 from nidaqmx.errors import DaqError, DaqReadError
 from nidaqmx.stream_readers import AnalogMultiChannelReader
 from nidaqmx.system.physical_channel import PhysicalChannel
@@ -14,6 +14,8 @@ from numpy.typing import NDArray
 
 from hardware import device_adc
 from utils import drain_queue
+
+from .source_zeroing import build_zero_source_waveform
 
 type F64Array = NDArray[np.float64]
 
@@ -29,6 +31,7 @@ class NoiseMeasurement(Thread):
         delay_before_source_set: float = 0.0,
         delay_after_source_set: float = 0.0,
         zero_sources: bool = False,
+        zero_source_durations: dict[PhysicalChannel | str, float] | None = None,
     ) -> None:
         super().__init__()
         self.results_queue: Queue[tuple[float, F64Array]] = Queue()
@@ -39,6 +42,7 @@ class NoiseMeasurement(Thread):
         self.delay_before_source_set: float = delay_before_source_set
         self.delay_after_source_set: float = delay_after_source_set
         self.zero_sources: bool = zero_sources
+        self.zero_source_durations: dict[PhysicalChannel | str, float] = (zero_source_durations or {}).copy()
 
         self._done: Event = Event()
         self.sources_ready: Event = Event()
@@ -60,11 +64,16 @@ class NoiseMeasurement(Thread):
                 device_adc.reset_device()
 
             outs: dict[str, float] = {}
+            zero_source_durations: dict[str, float] = {}
             vs: list[float] = []
             for ch, v in self.sources.items():
                 if isinstance(ch, PhysicalChannel):
                     ch = ch.name
                 outs[ch] = v
+            for ch, duration in self.zero_source_durations.items():
+                if isinstance(ch, PhysicalChannel):
+                    ch = ch.name
+                zero_source_durations[ch] = duration
             if outs:
                 for ch, v in sorted(outs.items()):
                     task_dac.ao_channels.add_ao_voltage_chan(ch)
@@ -78,6 +87,24 @@ class NoiseMeasurement(Thread):
                 task_dac.wait_until_done()
                 task_dac.stop()
                 self._done.wait(self.delay_after_source_set)
+
+                ordered_channels: list[str] = sorted(outs)
+                zero_waveform: F64Array | None = build_zero_source_waveform(
+                    [outs[channel] for channel in ordered_channels],
+                    [zero_source_durations.get(channel) for channel in ordered_channels],
+                    device_adc.ai_max_multi_chan_rate,
+                )
+                if zero_waveform is not None:
+                    number_of_samples: int = zero_waveform.shape[1]
+                    task_dac.timing.cfg_samp_clk_timing(
+                        rate=device_adc.ai_max_multi_chan_rate,
+                        sample_mode=AcquisitionType.FINITE,
+                        samps_per_chan=number_of_samples,
+                    )
+                    task_dac.write(zero_waveform, auto_start=False, timeout=WAIT_INFINITELY)
+                    task_dac.start()
+                    task_dac.wait_until_done(timeout=WAIT_INFINITELY)
+                    task_dac.stop()
 
             for channel in self.channels:
                 task_adc.ai_channels.add_ai_voltage_chan(channel.name)

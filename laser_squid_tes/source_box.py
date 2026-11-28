@@ -11,7 +11,7 @@ from qtpy.QtWidgets import (
     QWidget,
 )
 
-from hardware import device_dac
+from hardware import device_adc, device_dac
 
 from .circuitry_dialog import CircuitryDialogCallerButton
 
@@ -30,6 +30,8 @@ class SourceBox(QGroupBox):
         self.circuitry: CircuitryDialogCallerButton = CircuitryDialogCallerButton(settings, settings_group, self)
         self.spin_voltage: pg.SpinBox = pg.SpinBox(self)
         self.spin_current: pg.SpinBox = pg.SpinBox(self)
+        self.check_zero_before_pulse: QCheckBox = QCheckBox(self.tr("Zero before pulse"), self)
+        self.spin_zero_before_pulse: pg.SpinBox = pg.SpinBox(self)
         self.check_make_step: QCheckBox = QCheckBox(self.tr("Auto increase by"), self)
         self.spin_voltage_step: pg.SpinBox = pg.SpinBox(self)
         self.spin_current_step: pg.SpinBox = pg.SpinBox(self)
@@ -62,11 +64,26 @@ class SourceBox(QGroupBox):
         self.spin_current.setOpts(**opts)
         self.spin_current_step.setOpts(**opts)
 
+        zero_opts: dict[str, bool | str | int | float] = dict(
+            suffix=self.tr("s"),
+            siPrefix=True,
+            decimals=3,
+            dec=True,
+            compactHeight=False,
+            format="{scaledValue:.{decimals}f}{suffixGap}{siPrefix}{suffix}",
+            scaleAtZero=1e-9,
+        )
+        self.spin_zero_before_pulse.setOpts(**zero_opts)
+        min_zero_duration: float = 1.0 / device_adc.ai_max_multi_chan_rate
+        self.spin_zero_before_pulse.setMinimum(min_zero_duration)
+        self.spin_zero_before_pulse.setValue(min_zero_duration)
+
         layout: QFormLayout = QFormLayout()
         bias_layout: QHBoxLayout = QHBoxLayout()
         bias_layout.addWidget(self.spin_voltage)
         bias_layout.addWidget(self.spin_current)
         layout.addRow(self.tr("Bias:"), bias_layout)
+        layout.addRow(self.check_zero_before_pulse, self.spin_zero_before_pulse)
         increment_layout: QHBoxLayout = QHBoxLayout()
         increment_layout.addWidget(self.spin_voltage_step)
         increment_layout.addWidget(self.spin_current_step)
@@ -94,6 +111,8 @@ class SourceBox(QGroupBox):
             self.settings.beginGroup(group)
         self.setChecked(self.settings.value("enabled", True, bool))
         self.spin_voltage.setValue(self.settings.value("voltage", 0.0, float))
+        self.check_zero_before_pulse.setChecked(self.settings.value("zeroBeforePulse", False, bool))
+        self.spin_zero_before_pulse.setValue(self.settings.value("zeroBeforePulseDuration", 0.0, float))
         self.spin_current_step.setValue(self.settings.value("currentStep", 0.0, float))
         self.spin_current.blockSignals(True)
         self.spin_current.setValue(self.current)
@@ -115,6 +134,8 @@ class SourceBox(QGroupBox):
             self.settings.beginGroup(group)
         self.settings.setValue("enabled", self.isChecked())
         self.settings.setValue("voltage", self.spin_voltage.value())
+        self.settings.setValue("zeroBeforePulse", self.check_zero_before_pulse.isChecked())
+        self.settings.setValue("zeroBeforePulseDuration", self.spin_zero_before_pulse.value())
         self.settings.setValue("currentStep", self.spin_current_step.value())
         for _group in self.settings_group:
             self.settings.endGroup()
@@ -195,6 +216,16 @@ class SourceBox(QGroupBox):
     def output(self) -> dict[PhysicalChannel, float]:
         if self.isChecked() and (channel := self.circuitry.channel) is not None:
             return {channel: self.voltage}
+        return {}
+
+    @property
+    def zero_source_durations(self) -> dict[PhysicalChannel, float]:
+        if (
+            self.isChecked()
+            and self.check_zero_before_pulse.isChecked()
+            and (channel := self.circuitry.channel) is not None
+        ):
+            return {channel: self.spin_zero_before_pulse.value()}
         return {}
 
     @property

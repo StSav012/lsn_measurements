@@ -1109,6 +1109,11 @@ class App(GUI):
             **self.group_tes_source.output,
             **self.group_coil_source.output,
         }
+        zero_source_durations: dict[PhysicalChannel | str, float] = {
+            **self.group_squid_source.zero_source_durations,
+            **self.group_tes_source.zero_source_durations,
+            **self.group_coil_source.zero_source_durations,
+        }
 
         self.measurement = NoiseMeasurement(
             *channels,
@@ -1117,6 +1122,7 @@ class App(GUI):
             delay_before_source_set=self.spin_idle_delay.value(),
             delay_after_source_set=self.spin_source_delay.value(),
             zero_sources=self.check_zero_sources.isChecked(),
+            zero_source_durations=zero_source_durations,
         )
         self.measurement.start()
 

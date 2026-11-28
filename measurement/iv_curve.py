@@ -1,6 +1,5 @@
 import time
 import warnings
-from contextlib import suppress
 from datetime import datetime
 from multiprocessing import Event, Process
 from multiprocessing.queues import Queue as QueueType
@@ -8,7 +7,7 @@ from multiprocessing.synchronize import Event as EventType
 from typing import Final, Literal
 
 import numpy as np
-from nidaqmx.constants import WAIT_INFINITELY, AcquisitionType
+from nidaqmx.constants import WAIT_INFINITELY, AcquisitionType, ProductCategory
 from nidaqmx.errors import DaqError, DaqWarning
 from nidaqmx.stream_readers import AnalogMultiChannelReader, AnalogSingleChannelReader
 from nidaqmx.stream_writers import AnalogSingleChannelWriter
@@ -155,7 +154,6 @@ class IVCurveMeasurement(Process):
                     self.pulse_started = False
                 return 0
 
-            # noinspection PyTypeChecker
             task_adc.register_every_n_samples_acquired_into_buffer_event(
                 task_adc.timing.samp_quant_samp_per_chan,
                 reading_task_callback,
@@ -240,16 +238,15 @@ class IVCurveStepScanMeasurement(Process):
 
         self.current_mode: Literal["linear", "parabolic"] = current_mode
 
-        self._pulse_started: EventType = Event()
-        self._pulse_ended: EventType = Event()
-
+        self._measured: EventType = Event()
         self.done: EventType = Event()
 
     def stop(self) -> None:
-        self._pulse_ended.set()
+        self._measured.set()
 
     def run(self) -> None:
         self.done.clear()
+        self._measured.clear()
 
         measure_offsets()
         task_adc: Task
@@ -262,24 +259,20 @@ class IVCurveStepScanMeasurement(Process):
             task_dac.wait_until_done()
             task_dac.stop()
 
-        time.sleep(0.01)
+        self._measured.wait(0.01)
 
         with Task() as task_adc, Task() as task_dac:
             task_adc.ai_channels.add_ai_voltage_chan(adc_current.name)
             task_adc.ai_channels.add_ai_voltage_chan(adc_voltage.name)
-            task_adc.ai_channels.add_ai_voltage_chan(adc_sync.name)
             adc_rate: Final[float] = task_adc.timing.samp_clk_max_rate
             for ch in task_adc.ai_channels:
                 ch.ai_enhanced_alias_rejection_enable = adc_rate < 1000.0
             task_dac.ao_channels.add_ao_voltage_chan(dac_current.name)
-            sync_channel = task_dac.ao_channels.add_ao_voltage_chan(dac_sync.name)
-
-            trigger_trigger: Final[float] = 0.45 * sync_channel.ao_max
 
             dac_rate: float = min(task_dac.timing.samp_clk_max_rate, adc_rate / self.averaging)
             self.averaging: int = int(np.ceil(adc_rate / dac_rate))
             dac_rate = adc_rate / self.averaging
-            samples_per_dac_channel: int = self.points + 2
+            samples_per_dac_channel: int = self.points
             output_onbrd_buf_size: Final[int] = task_dac.out_stream.output_onbrd_buf_size
             if samples_per_dac_channel > output_onbrd_buf_size:
                 raise ValueError(f"Reduce the number of points by {samples_per_dac_channel - output_onbrd_buf_size}")
@@ -296,29 +289,37 @@ class IVCurveStepScanMeasurement(Process):
 
             adc_stream: AnalogMultiChannelReader = AnalogMultiChannelReader(task_adc.in_stream)
 
+            number_of_channels: int = task_adc.number_of_channels
+            to_read: int = self.points * self.averaging
+            total_read: int = 0
+            data: NDArray[np.double] = np.empty((number_of_channels, task_adc.timing.samp_quant_samp_per_chan), dtype=np.double)
+
             def reading_task_callback(
                 _task_idx: int,
                 _event_type: int,
                 num_samples: int,
                 _callback_data: object,
             ) -> Literal[0]:
-                data: NDArray[np.float64] = np.empty((3, num_samples), dtype=np.float64)
-                adc_stream.read_many_sample(data, num_samples)
-                waiting: NDArray[np.bool_] = data[2] > trigger_trigger
-                if np.any(waiting):
-                    data[0] -= offsets[adc_current.name]
-                    data[1] -= offsets[adc_voltage.name]
-                    data[0] /= self.ballast_resistance
-                    data[1] /= self.voltage_gain
-                    data[1] -= data[0] * self.resistance_in_series
-                    data[0] -= data[1] / self.ballast_resistance
-                    self.results_queue.put(data[0:2, waiting])
-                    self._pulse_started.set()
-                    if not waiting[-1]:
-                        self._pulse_ended.set()
-                elif self._pulse_started.is_set():
-                    self._pulse_ended.set()
-                    self._pulse_started.clear()
+                nonlocal total_read, data
+                if num_samples != data.shape[-1]:
+                    data = np.empty((number_of_channels, num_samples), dtype=np.double)
+                this_time_read: int = adc_stream.read_many_sample(data, num_samples)
+                if total_read >= to_read:
+                    self._measured.set()
+                    return 0
+                total_read += this_time_read
+                if total_read > to_read:
+                    data = data[..., : to_read - total_read]
+                    total_read = to_read
+                data[0] -= offsets[adc_current.name]
+                data[1] -= offsets[adc_voltage.name]
+                data[0] /= self.ballast_resistance
+                data[1] /= self.voltage_gain
+                data[1] -= data[0] * self.resistance_in_series
+                data[0] -= data[1] / self.ballast_resistance
+                self.results_queue.put(data)
+                if total_read >= to_read:
+                    self._measured.set()
                 return 0
 
             # noinspection PyTypeChecker
@@ -326,6 +327,15 @@ class IVCurveStepScanMeasurement(Process):
                 task_adc.timing.samp_quant_samp_per_chan,
                 reading_task_callback,
             )
+            for device in task_adc.devices:
+                if device.product_category not in [
+                    ProductCategory.C_SERIES_MODULE,
+                    ProductCategory.SCXI_MODULE,
+                ]:
+                    task_dac.triggers.start_trigger.cfg_dig_edge_start_trig(f"/{device.name}/ai/StartTrigger")
+                    break
+            else:
+                raise ValueError("No valid device found for start trigger")
 
             # calculate the current sequence
             i_set: NDArray[np.float64]
@@ -337,23 +347,12 @@ class IVCurveStepScanMeasurement(Process):
                 raise ValueError("Invalid current mode")
 
             i_set *= self.current_divider * (DIVIDER_RESISTANCE / 2.0 + self.ballast_resistance)
-            i_set = np.concatenate(([i_set[0]], i_set, [i_set[-1]]))
 
-            trigger_sequence: NDArray[np.float64] = np.concatenate(
-                ([0.0], np.full(self.points, 2.0 * trigger_trigger), [0.0])
-            )
-
+            task_dac.write(i_set, timeout=WAIT_INFINITELY)
+            task_dac.start()
             task_adc.start()
 
-            self._pulse_started.clear()
-            self._pulse_ended.clear()
-            task_dac.write(
-                np.vstack((i_set, trigger_sequence)),
-                auto_start=True,
-                timeout=WAIT_INFINITELY,
-            )
-
-            self._pulse_ended.wait()
+            self._measured.wait()
 
             with warnings.catch_warnings(category=DaqWarning, action="ignore"):
                 task_dac.stop()
@@ -381,36 +380,38 @@ def iv_curve(limits: tuple[float, float], points: int, two_way: bool = False) ->
     limits_ptp: float = max(limits) - limits_min
 
     adc_voltage_stream: AnalogSingleChannelReader = AnalogSingleChannelReader(task_adc.in_stream)
+    _data = np.empty(0)
+    last_voltage = np.nan
 
     def reading_task_callback(_task_idx: int, _event_type: int, num_samples: int, _callback_data: object) -> Literal[0]:
         # It may be wiser to read slightly more than num_samples here, to make sure one does not miss any sample,
         # see: https://documentation.help/NI-DAQmx-Key-Concepts/contCAcqGen.html
-        _data = np.empty(num_samples)
+        nonlocal _data, last_voltage
+        if _data.shape != (num_samples,):
+            _data = np.empty(num_samples)
         try:
             adc_voltage_stream.read_many_sample(_data, num_samples)
         except DaqError:
             pass
         else:
-            task_adc.last_voltage = _data[-1]
+            last_voltage = _data[-1]
         return 0
 
     task_adc.in_stream.auto_start = True
-    # noinspection PyTypeChecker
     task_adc.register_every_n_samples_acquired_into_buffer_event(50, reading_task_callback)
-    task_adc.last_voltage = np.nan
     task_adc.start()
 
     t0: float = datetime.now().timestamp()
     for k in range(points):
         current_i: float = limits_min + limits_ptp / points * k
         task_dac_current.write(current_i * R)
-        v.append((task_adc.last_voltage - offsets[adc_voltage.name]) / VOLTAGE_GAIN)
+        v.append((last_voltage - offsets[adc_voltage.name]) / VOLTAGE_GAIN)
         i.append(current_i)
     if two_way:
         for k in range(points):
             current_i: float = limits_min + limits_ptp / points * (points - k - 1)
             task_dac_current.write(current_i * R)
-            v.append((task_adc.last_voltage - offsets[adc_voltage.name]) / VOLTAGE_GAIN)
+            v.append((last_voltage - offsets[adc_voltage.name]) / VOLTAGE_GAIN)
             i.append(current_i)
     t1: float = datetime.now().timestamp()
     print(f"measurement took {t1 - t0} seconds ({(t1 - t0) / points / (2 if two_way else 1)} seconds per point)")
@@ -440,38 +441,41 @@ def iv_curve_2(limits: tuple[float, float], points: int, two_way: bool = False) 
     limits_ptp: float = max(limits) - limits_min
 
     adc_voltage_stream: AnalogMultiChannelReader = AnalogMultiChannelReader(task_adc.in_stream)
+    number_of_channels: int = task_adc.number_of_channels
+    _data = np.empty((number_of_channels, 1))
+    last_voltage = np.nan
+    last_current = np.nan
 
     def reading_task_callback(_task_idx: int, _event_type: int, num_samples: int, _callback_data: object) -> Literal[0]:
         # It may be wiser to read slightly more than num_samples here, to make sure one does not miss any sample,
         # see: https://documentation.help/NI-DAQmx-Key-Concepts/contCAcqGen.html
-        _data = np.empty((2, num_samples))
+        nonlocal _data, last_voltage, last_current
+        if _data.shape != (number_of_channels, num_samples):
+            _data = np.empty((number_of_channels, num_samples))
         try:
             adc_voltage_stream.read_many_sample(_data, num_samples)
         except DaqError:
             pass
         else:
-            task_adc.last_current = _data[0, -1]
-            task_adc.last_voltage = _data[1, -1]
+            last_current = _data[0, -1]
+            last_voltage = _data[1, -1]
         return 0
 
-    # noinspection PyTypeChecker
     task_adc.register_every_n_samples_acquired_into_buffer_event(50, reading_task_callback)
-    task_adc.last_voltage = np.nan
-    task_adc.last_current = np.nan
     task_adc.start()
 
     t0: float = datetime.now().timestamp()
     for k in range(points):
         current_i: float = limits_min + limits_ptp / points * k
         task_dac_current.write(current_i * R)
-        v.append((task_adc.last_voltage - offsets[adc_voltage.name]) / VOLTAGE_GAIN)
-        i.append((task_adc.last_current - offsets[adc_current.name]) / R)
+        v.append((last_voltage - offsets[adc_voltage.name]) / VOLTAGE_GAIN)
+        i.append((last_current - offsets[adc_current.name]) / R)
     if two_way:
         for k in range(points):
             current_i: float = limits_min + limits_ptp / points * (points - k - 1)
             task_dac_current.write(current_i * R)
-            v.append((task_adc.last_voltage - offsets[adc_voltage.name]) / VOLTAGE_GAIN)
-            i.append((task_adc.last_current - offsets[adc_current.name]) / R)
+            v.append((last_voltage - offsets[adc_voltage.name]) / VOLTAGE_GAIN)
+            i.append((last_current - offsets[adc_current.name]) / R)
     t1: float = datetime.now().timestamp()
     print(f"measurement took {t1 - t0} seconds ({(t1 - t0) / points / (2 if two_way else 1)} seconds per point)")
     task_adc.stop()
@@ -506,22 +510,25 @@ def fast_iv_curve(
         samps_per_chan=(2 if two_way else 1) * points,
     )
 
-    task_adc.i = np.empty(0)
-    task_adc.v = np.empty(0)
+    i: NDArray[np.double] = np.empty(0)
+    v: NDArray[np.double] = np.empty(0)
     limits_min: float = min(limits)
     limits_max: float = max(limits)
     limits_ptp: float = limits_max - limits_min
 
     adc_stream: AnalogMultiChannelReader = AnalogMultiChannelReader(task_adc.in_stream)
+    number_of_channels: int = task_adc.number_of_channels
+    _data = np.empty((number_of_channels, task_adc.timing.samp_quant_samp_per_chan))
 
     def reading_task_callback(_task_idx: int, _event_type: int, num_samples: int, _callback_data: object) -> Literal[0]:
-        _data = np.empty((2, num_samples))
+        nonlocal _data, i, v
+        if _data.shape != (number_of_channels, num_samples):
+            _data = np.empty((number_of_channels, num_samples))
         adc_stream.read_many_sample(_data, num_samples)
-        task_adc.i = np.concatenate((task_adc.i, _data[0]))
-        task_adc.v = np.concatenate((task_adc.v, _data[1]))
+        i = np.concatenate((i, _data[0]))
+        v = np.concatenate((v, _data[1]))
         return 0
 
-    # noinspection PyTypeChecker
     task_adc.register_every_n_samples_acquired_into_buffer_event(
         task_adc.timing.samp_quant_samp_per_chan,
         reading_task_callback,
@@ -555,10 +562,6 @@ def fast_iv_curve(
     )
     print(limits_ptp / (t3 - t0) / (2 if two_way else 1))
 
-    i: NDArray[np.float64]
-    v: NDArray[np.float64]
-    i = np.array(task_adc.i)
-    v = np.array(task_adc.v)
     samples_left_unread: int = task_adc.in_stream.avail_samp_per_chan
     while samples_left_unread and datetime.now().timestamp() - t3 < 0.1:
         left_data: NDArray[np.float64] = task_adc.read(samples_left_unread)
@@ -611,8 +614,10 @@ def iv_curve_of_rate_bak(
             samps_per_chan=(2 if two_way else 1) * points,
         )
 
-        task_adc.i = np.empty(0)
-        task_adc.v = np.empty(0)
+        i = np.empty(0)
+        v = np.empty(0)
+        number_of_channels: int = task_adc.number_of_channels
+        _data = np.empty((number_of_channels, task_adc.timing.samp_quant_samp_per_chan))
 
         adc_stream: AnalogMultiChannelReader = AnalogMultiChannelReader(task_adc.in_stream)
         dac_stream: AnalogSingleChannelWriter = AnalogSingleChannelWriter(task_dac.out_stream, auto_start=True)
@@ -620,13 +625,14 @@ def iv_curve_of_rate_bak(
         def reading_task_callback(
             _task_idx: int, _event_type: int, num_samples: int, _callback_data: object
         ) -> Literal[0]:
-            _data = np.empty((2, num_samples))
+            nonlocal _data, i, v
+            if _data.shape != (number_of_channels, num_samples):
+                _data = np.empty((number_of_channels, num_samples))
             adc_stream.read_many_sample(_data, num_samples)
-            task_adc.i = np.concatenate((task_adc.i, _data[0]))
-            task_adc.v = np.concatenate((task_adc.v, _data[1]))
+            i = np.concatenate((i, _data[0]))
+            v = np.concatenate((v, _data[1]))
             return 0
 
-        # noinspection PyTypeChecker
         task_adc.register_every_n_samples_acquired_into_buffer_event(
             task_adc.timing.samp_quant_samp_per_chan,
             reading_task_callback,
@@ -664,10 +670,6 @@ def iv_curve_of_rate_bak(
         # print(limits_ptp / (t3 - t0 + 1 / 64) * (2 if two_way else 1),
         #       limits_ptp / (t3 - t0 - 1 / 64) * (2 if two_way else 1))
 
-        i: NDArray[np.float64]
-        v: NDArray[np.float64]
-        i = np.array(task_adc.i)
-        v = np.array(task_adc.v)
         samples_left_unread: int = task_adc.in_stream.avail_samp_per_chan
         while samples_left_unread and datetime.now().timestamp() - t3 < 0.2:
             left_data: NDArray[np.float64] = task_adc.read(samples_left_unread)
@@ -758,7 +760,6 @@ def iv_curve_of_rate(
             no_data = bool(data.size == 0)
             return 0
 
-        # noinspection PyTypeChecker
         task_adc.register_every_n_samples_acquired_into_buffer_event(
             task_adc.timing.samp_quant_samp_per_chan,
             reading_task_callback,

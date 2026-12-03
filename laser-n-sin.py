@@ -23,7 +23,6 @@ from nidaqmx.stream_readers import AnalogMultiChannelReader
 from nidaqmx.system.physical_channel import PhysicalChannel
 from nidaqmx.task import Task
 from numpy.typing import NDArray
-from qtpy import QT5
 from qtpy.QtCore import QCoreApplication, QSettings, QTimer, Qt, Slot
 from qtpy.QtGui import QClipboard, QCloseEvent, QColor, QIcon, QKeySequence
 from qtpy.QtWidgets import (
@@ -1368,6 +1367,8 @@ class App(GUI):
 
 
 if __name__ == "__main__":
+    from qtpy import QT5
+
     app: QApplication = QApplication(sys.argv)
     if QT5:
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)

@@ -6,7 +6,6 @@ from typing import final
 import numpy as np
 from astropy.units import K, Quantity
 from pyqtgraph.functions import intColor
-from qtpy import QT5
 from qtpy.QtCore import Qt, Slot
 from qtpy.QtGui import QColor
 from qtpy.QtWidgets import QApplication
@@ -222,6 +221,8 @@ class App(SwitchingCurrentDistributionBase):
 
 
 if __name__ == "__main__":
+    from qtpy import QT5
+
     app: QApplication = QApplication(sys.argv)
     if QT5:
         # noinspection unresolved-references

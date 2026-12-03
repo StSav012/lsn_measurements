@@ -7,7 +7,6 @@ import numpy as np
 from astropy.units import K, Quantity
 from numpy.typing import NDArray
 from pyqtgraph.functions import intColor
-from qtpy import QT5
 from qtpy.QtCore import Qt, Slot
 from qtpy.QtGui import QColor
 from qtpy.QtWidgets import QApplication
@@ -258,6 +257,8 @@ class App(LifetimeBase):
 
 
 if __name__ == "__main__":
+    from qtpy import QT5
+
     app: QApplication = QApplication(sys.argv)
     if QT5:
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)

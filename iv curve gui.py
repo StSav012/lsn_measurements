@@ -6,7 +6,6 @@ from typing import final
 import numpy as np
 import pyqtgraph as pg
 from numpy.typing import NDArray
-from qtpy import QT5
 from qtpy.QtCore import QSettings, QTimer, Qt
 from qtpy.QtGui import QCloseEvent, QIcon
 from qtpy.QtWidgets import (
@@ -310,6 +309,8 @@ class App(GUI):
 
 
 if __name__ == "__main__":
+    from qtpy import QT5
+
     app: QApplication = QApplication(sys.argv)
     if QT5:
         # noinspection unresolved-references

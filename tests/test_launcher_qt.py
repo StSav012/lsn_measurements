@@ -19,8 +19,8 @@ from launcher.configuration import (
     save_sample_configuration,
     visible_configuration,
 )
-from launcher.main import LauncherWindow, ScriptEditorDialog, ScriptPathDelegate, ScriptPathEditor
-from launcher.models import ScriptListModel
+from launcher.main_qt import LauncherWindow, ScriptEditorDialog, ScriptPathDelegate, ScriptPathEditor
+from launcher.models_qt import ScriptListModel
 
 
 class SampleConfigurationTest(unittest.TestCase):

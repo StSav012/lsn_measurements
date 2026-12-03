@@ -2,7 +2,7 @@ import asyncio
 import logging
 from contextlib import suppress
 from datetime import datetime, timedelta
-from ipaddress import IPv4Address
+from ipaddress import IPv4Address, IPv6Address
 from sys import maxsize
 
 from telnetlib3 import TelnetReader, TelnetWriter, open_connection
@@ -76,8 +76,8 @@ async def main(client: str, server: tuple[str, int]) -> None:
         with suppress(ConnectionResetError):
             data: str
             while data := (await server_reader.read(1024)).decode():
-                responses: list[str] = []
-                response: str
+                responses: list[bytes] = []
+                response: bytes
 
                 for line in data.splitlines()[::-1]:
                     if not line:
@@ -92,15 +92,14 @@ async def main(client: str, server: tuple[str, int]) -> None:
                         if not words[0]:
                             logger.warning(f"malformed command: {command!r}")
                             continue
-                        # noinspection PyTypeChecker
                         words = list(map(str.casefold, words))
                         match words:
                             case ("*idn?",):
-                                responses.append("Low Noise/High Resolution DAC II")
+                                responses.append(b"Low Noise/High Resolution DAC II")
                             case ("*rst",):
-                                telnet_writer.write("ALL OFF\r\n")
+                                telnet_writer.write(b"ALL OFF\r\n")
                                 await telnet_reader.read(maxsize)
-                                telnet_writer.write("ALL 7FFFFF\r\n")
+                                telnet_writer.write(b"ALL 7FFFFF\r\n")
                                 await telnet_reader.read(maxsize)
                             case ("power", s):
                                 if datetime.now() - connection_established < NOOP_TIMEOUT_AFTER_CONNECTION_ESTABLISHED:
@@ -116,7 +115,7 @@ async def main(client: str, server: tuple[str, int]) -> None:
                                     dac_s = "OFF"
                                 else:
                                     continue
-                                telnet_writer.write(f"ALL {dac_s}\r\n")
+                                telnet_writer.write(f"ALL {dac_s}\r\n".encode())
                                 response = await telnet_reader.read(maxsize)
                                 logger.debug(f"{command!r}\t->\t{response!r}")
                             case "power?":
@@ -139,15 +138,15 @@ async def main(client: str, server: tuple[str, int]) -> None:
                                         dac_s = "OFF"
                                     case None:
                                         continue
-                                telnet_writer.write(";".join(f"{ch} {dac_s}" for ch in (ch0, *chs)) + "\r\n")
+                                telnet_writer.write(";".join(f"{ch} {dac_s}" for ch in (ch0, *chs)).encode() + b"\r\n")
                                 response = await telnet_reader.read(maxsize)
                                 logger.debug(f"{command!r}\t->\t{response!r}")
                             case ("output", ch):
                                 if ch.endswith("?"):
-                                    telnet_writer.write(f"{ch[:-1]} s?\r\n")
+                                    telnet_writer.write(f"{ch[:-1]} s?\r\n".encode())
                                     response = await telnet_reader.read(maxsize)
                                     logger.debug(f"{command!r}\t->\t{response!r}")
-                                    response = {"OFF\r\n": "0", "ON\r\n": "1"}[response]
+                                    response = {b"OFF\r\n": b"0", b"ON\r\n": b"1"}[response]
                                     responses.append(response)
                             case ("voltage", ch0, *chs, v):
                                 if datetime.now() - connection_established < NOOP_TIMEOUT_AFTER_CONNECTION_ESTABLISHED:
@@ -159,19 +158,19 @@ async def main(client: str, server: tuple[str, int]) -> None:
                                         not (respect_limits and int(ch) in LIMITS)
                                         or is_within(float(v), LIMITS[int(ch)])
                                     )
-                                )
+                                ).encode()
                                 if cmd:
-                                    telnet_writer.write(cmd + "\r\n")
+                                    telnet_writer.write(cmd + b"\r\n")
                                     response = await telnet_reader.read(maxsize)
                                     logger.debug(f"{command!r}\t->\t{response!r}")
                                 else:
                                     logger.warning(f"{command!r} not within the set limits")
                             case ("voltage", ch):
                                 if ch.endswith("?"):
-                                    telnet_writer.write(f"{ch[:-1]} v?\r\n")
+                                    telnet_writer.write(f"{ch[:-1]} v?\r\n".encode())
                                     response = await telnet_reader.read(maxsize)
                                     logger.debug(f"{command!r}\t->\t{response!r}")
-                                    response = str((int(response, 0x10) - 0x7F_FF_FF) / 0x7F_FF_FF * 10.0)
+                                    response = str((int(response, 0x10) - 0x7F_FF_FF) / 0x7F_FF_FF * 10.0).encode()
                                     responses.append(response)
                             case "arbitrary_commands_allowed?":
                                 responses.append(str(int(arbitrary_commands_allowed)))
@@ -197,14 +196,14 @@ async def main(client: str, server: tuple[str, int]) -> None:
                                 logger.warning("dis" * (not respect_limits) + "respecting voltage limits")
                             case _:
                                 if arbitrary_commands_allowed:
-                                    telnet_writer.write(command + "\r\n")
+                                    telnet_writer.write(command.encode() + b"\r\n")
                                     response = await telnet_reader.read(maxsize)
                                     logger.debug(f"{command!r}\t->\t{response!r}")
                                     responses.append(response.rstrip())
                                 else:
                                     logger.warning(f"disallowed to execute {command!r}")
                 if responses:
-                    server_writer.write(";".join(responses).encode() + b"\n")
+                    server_writer.write(b";".join(responses) + b"\n")
                     await server_writer.drain()
             server_writer.close()
 
@@ -216,7 +215,7 @@ async def main(client: str, server: tuple[str, int]) -> None:
 
 
 if __name__ == "__main__":
-    hosts: list[IPv4Address] = port_scanner(23, 80, 2343, 3079, 3580)
+    hosts: list[IPv4Address | IPv6Address] = port_scanner(23, 80, 2343, 3079, 3580)
     if not hosts:
         import tkinter.messagebox
 

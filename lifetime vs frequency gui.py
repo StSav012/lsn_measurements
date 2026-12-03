@@ -203,11 +203,11 @@ class App(LifetimeBase):
     def on_timeout(self) -> None:
         self._read_state_queue()
 
-        set_bias: float
+        _set_bias: float
         lifetime_0: float
         lifetime: float
         while not self.results_queue.empty():
-            set_bias, lifetime_0, lifetime = self.results_queue.get(block=True)
+            _set_bias, lifetime_0, lifetime = self.results_queue.get(block=True)
             self._add_plot_point(self.frequency, lifetime)
             self.last_lifetime_0 = lifetime_0
 
@@ -220,7 +220,7 @@ class App(LifetimeBase):
         else:
             self.user_aborted.clear()
 
-        if not self.measurement.is_alive():
+        if (measurement := self.measurement) is None or not measurement.is_alive():
             self.button_drop_measurement.reset()
             self.timer.stop()
             self.saved_files.add(self.data_file)
@@ -239,6 +239,7 @@ class App(LifetimeBase):
 if __name__ == "__main__":
     app: QApplication = QApplication(sys.argv)
     if QT5:
+        # noinspection unresolved-references
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)
     window: App = App()
     window.show()

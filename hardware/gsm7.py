@@ -128,8 +128,8 @@ class GSM7(SCPIDevice):
         self._instr: Instrument | None = None
         if self.socket is not None:
             host: str
-            port: int
-            host, port = self.socket.getpeername()
+            _port: int
+            host, _port = self.socket.getpeername()
             self.socket.close()
             self._instr = Instrument(host, term_char=self.terminator)
 

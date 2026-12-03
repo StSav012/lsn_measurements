@@ -126,10 +126,10 @@ class App(LifetimeBase):
         if self.data_file in self.saved_files:
             return
         self.saved_files.add(self.data_file)
-        measured_data: NDArray[float] = self._get_data_file_content()
+        measured_data: NDArray[np.double] = self._get_data_file_content()
         if measured_data.shape[0] == 7:
-            bias_current: NDArray[float] = measured_data[3]
-            lifetime: NDArray[float] = measured_data[2]
+            bias_current: NDArray[np.double] = measured_data[3]
+            lifetime: NDArray[np.double] = measured_data[2]
             median_bias_current: np.float64 = np.nanmedian(bias_current).astype(np.float64)
             min_reasonable_bias_current: float = median_bias_current * (1.0 - self.max_reasonable_bias_error)
             max_reasonable_bias_current: float = median_bias_current * (1.0 + self.max_reasonable_bias_error)
@@ -240,7 +240,7 @@ class App(LifetimeBase):
         else:
             self.user_aborted.clear()
 
-        if not self.measurement.is_alive():
+        if (measurement := self.measurement) is None or not measurement.is_alive():
             self.button_drop_measurement.reset()
             self.timer.stop()
             self.saved_files.add(self.data_file)
@@ -259,6 +259,7 @@ class App(LifetimeBase):
 if __name__ == "__main__":
     app: QApplication = QApplication(sys.argv)
     if QT5:
+        # noinspection unresolved-references
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)
     window: App = App()
     window.show()

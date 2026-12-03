@@ -1,4 +1,5 @@
 import sys
+from contextlib import nullcontext
 from multiprocessing import Queue
 from typing import final
 
@@ -71,7 +72,7 @@ class GUI(QMainWindow):
         self.setup_actions()
 
     def setup_ui_appearance(self) -> None:
-        opts: dict[str, bool | str | int]
+        opts: dict[str, bool | str | int | tuple]
         opts = {
             "suffix": self.tr("A"),
             "siPrefix": True,
@@ -148,9 +149,10 @@ class GUI(QMainWindow):
         self.parameters_layout.addRow(self.tr("ADC rate:"), self.spin_adc_rate)
         self.parameters_layout.addRow(self.tr("Current mode:"), self.frame_current_mode)
 
-        self.frame_current_mode.setLayout(QVBoxLayout())
-        self.frame_current_mode.layout().addWidget(self.radio_linear_mode)
-        self.frame_current_mode.layout().addWidget(self.radio_parabolic_mode)
+        with nullcontext(QVBoxLayout()) as layout:
+            self.frame_current_mode.setLayout(layout)
+            layout.addWidget(self.radio_linear_mode)
+            layout.addWidget(self.radio_parabolic_mode)
         self.radio_linear_mode.setText(self.tr("Linear"))
         self.radio_parabolic_mode.setText(self.tr("Parabolic"))
 
@@ -259,16 +261,18 @@ class App(GUI):
             resistance_in_series=self.spin_resistance_in_series.value(),
             current_mode="linear" if self.radio_linear_mode.isChecked() else "parabolic",
         )
-        self.measurement.start()
+        if (measurement := self.measurement) is not None:
+            measurement.start()
 
     def on_button_stop_clicked(self) -> None:
-        self.measurement.terminate()
-        self.measurement.join()
+        if (measurement := self.measurement) is not None:
+            measurement.terminate()
+            measurement.join()
         self.timer.stop()
         if self.plot_line.xData is not None and self.plot_line.yData is not None:
             x_data: NDArray[np.float64] = self.plot_line.xData
             y_data: NDArray[np.float64] = self.plot_line.yData
-            k, b = list(np.polyfit(y_data, x_data, 1))
+            k, _b = list(np.polyfit(y_data, x_data, 1))
             self.status_bar.showMessage(self.tr(f"Average resistance is {k} Ω"))
         super().on_button_stop_clicked()
 
@@ -283,7 +287,7 @@ class App(GUI):
         data: pd.DataFrame = pd.DataFrame({"x": x_data, "y": y_data})
         rolling_median: pd.DataFrame = (
             pd.DataFrame(data)
-            .rolling(window=median, center=True, axis=0)
+            .rolling(window=median, center=True)
             .median()[median // 2 : -(median // 2)]
             .drop_duplicates(ignore_index=True)
         )
@@ -301,13 +305,14 @@ class App(GUI):
             x_data: NDArray[np.float64] = np.concatenate((old_x_data, new_data[1]))
             y_data: NDArray[np.float64] = np.concatenate((old_y_data, new_data[0]))
             self.plot_line.setData(x_data, y_data)
-        if not self.measurement.is_alive():
+        if (measurement := self.measurement) is None or not measurement.is_alive():
             self.on_button_stop_clicked()
 
 
 if __name__ == "__main__":
     app: QApplication = QApplication(sys.argv)
     if QT5:
+        # noinspection unresolved-references
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)
     window: App = App()
     window.show()

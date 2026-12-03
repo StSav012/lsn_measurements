@@ -4,11 +4,11 @@ from itertools import takewhile
 
 __all__ = [
     "decimals",
+    "find_single_matching_string",
     "format_float",
     "multi_split",
     "nth_occurrence",
     "seconds_to_time",
-    "find_single_matching_string",
     "to_bool",
 ]
 

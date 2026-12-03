@@ -24,7 +24,7 @@ __all__ = [
 
 
 @cached_property
-def _RESET_ADC_DEFAULT() -> bool:  # noqa N802
+def _RESET_ADC_DEFAULT() -> bool:
     from hardware import device_adc, device_dac
 
     return device_adc.name != device_dac.name

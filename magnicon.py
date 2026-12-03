@@ -213,7 +213,7 @@ class MagniCon:
         ("Welch", None),  # ???
         ("Kaiser", windows.kaiser),  # needs beta
         ("Dolph-Chebychev", windows.chebwin),  # needs attenuation
-        ("Gaussian", windows.gaussian),  # needs standard deviation, σ ≤ 0.5  # noqa: RUF003
+        ("Gaussian", windows.gaussian),  # needs standard deviation, σ ≤ 0.5
     ]
 
     # Averaging Mode:
@@ -483,7 +483,7 @@ class MagniCon:
         config.set("Fit Parameters", "up f cal", fit_result.band.upper)
         config.set("Info", "DAQBox#", f"{self.squid.serial_num:x}")
         f_out: TextIO
-        with open(filename, "w") as f_out:  # noqa: PTH123
+        with open(filename, "w") as f_out:
             config.write(f_out)
 
     def set_lpf(self, *, on: bool) -> None:
@@ -645,7 +645,7 @@ class UI(QMainWindow):
         else:
             self.setGeometry(left, top, right - left, bottom - top)
 
-    def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802
+    def closeEvent(self, event: QCloseEvent) -> None:
         if self.m.isRunning():
             self.m.terminate()
             self.m.wait()

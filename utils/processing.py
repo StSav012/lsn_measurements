@@ -1,13 +1,10 @@
 from collections.abc import Callable, Iterator, Sized
-from typing import TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
 from scipy import signal
 
 __all__ = ["get_scipy_signal_windows_by_name", "moving_mean", "moving_median", "welch"]
-
-_T = TypeVar("_T")
 
 
 def welch(
@@ -20,11 +17,11 @@ def welch(
     return freq, np.sqrt(pn_xx)
 
 
-def moving_average(
-    x: NDArray[_T],
+def moving_average[T](
+    x: NDArray[T],
     n: int,
-    averaging_function: Callable[[NDArray[_T]], _T],
-) -> NDArray[_T]:
+    averaging_function: Callable[[NDArray[T]], T],
+) -> NDArray[T]:
     if n < 0:
         raise ValueError("Window ust have positive length")
     return np.fromiter(

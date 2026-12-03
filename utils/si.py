@@ -57,7 +57,7 @@ def si_prefix(unit: str) -> str:
     matching_prefixes: list[str] = [prefix for prefix in SI_PREFIX_EXPONENTS if unit.startswith(prefix)]
     if not matching_prefixes:
         return ""
-    return sorted(matching_prefixes, key=len, reverse=True)[0]
+    return max(matching_prefixes, key=len)
 
 
 @functools.lru_cache(maxsize=128, typed=True)

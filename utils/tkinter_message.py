@@ -2,7 +2,6 @@ import sys
 from collections.abc import Callable
 from select import select
 from sys import stdin
-from typing import TypeVar
 
 __all__ = [
     "ask_float",
@@ -17,13 +16,6 @@ __all__ = [
     "show_info",
     "show_warning",
 ]
-
-_T = TypeVar("_T")
-try:
-    from typing import ParamSpec
-except ImportError:
-    ParamSpec = str
-_P = ParamSpec("_P")
 
 
 def _show[P, T](method: Callable[P, T], title: str, message: str) -> T | str | None:

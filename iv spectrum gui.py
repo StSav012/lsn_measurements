@@ -302,6 +302,7 @@ class App(GUI):
 if __name__ == "__main__":
     app: QApplication = QApplication(sys.argv)
     if QT5:
+        # noinspection unresolved-references
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)
     window: App = App()
     window.show()

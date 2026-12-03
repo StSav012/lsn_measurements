@@ -6,7 +6,7 @@ __all__ = ["DecimalSlice"]
 
 
 class DecimalSlice:
-    def __init__(self, start: Decimal, stop: Decimal, step: Decimal = 1.0) -> None:
+    def __init__(self, start: Decimal, stop: Decimal, step: Decimal = Decimal("1.0")) -> None:
         if step == 0.0 and start != stop:
             raise ValueError
         if (step > 0.0) == (start > stop):
@@ -66,10 +66,10 @@ class DecimalSlice:
         step: Decimal
         if ".." not in text:
             start = stop = Decimal(text)
-            step = Decimal(0.0)
+            step = Decimal("0.0")
         elif text.count("..") == 1:
             start, stop = map(Decimal, text.split("..", maxsplit=1))
-            step = Decimal(1.0)
+            step = Decimal("1.0")
         elif text.count("..") == 2:
             start, step, stop = map(Decimal, text.split("..", maxsplit=2))
         else:

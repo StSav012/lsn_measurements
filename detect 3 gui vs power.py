@@ -105,7 +105,7 @@ class App(DetectBase):
     def _add_plot_point_from_file(self) -> bool:
         if self.data_file in self.saved_files:
             return True
-        measured_data: NDArray[float] = self._get_data_file_content()
+        measured_data: NDArray[np.double] = self._get_data_file_content()
         if measured_data.shape[0] == 3 and measured_data.shape[1] >= self.max_switching_events_count:
             switches_count: int = int(np.count_nonzero(~np.isnan(measured_data[0])))
             actual_cycles_count: int = measured_data.shape[1]
@@ -200,7 +200,7 @@ class App(DetectBase):
         else:
             self.user_aborted.clear()
 
-        if not self.measurement.is_alive():
+        if (measurement := self.measurement) is None or not measurement.is_alive():
             self.button_drop_measurement.reset()
             self.timer.stop()
             self.saved_files.add(self.data_file)
@@ -229,6 +229,7 @@ class App(DetectBase):
 if __name__ == "__main__":
     app: QApplication = QApplication(sys.argv)
     if QT5:
+        # noinspection unresolved-references
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)
     window: App = App()
     window.show()

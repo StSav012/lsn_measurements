@@ -1,3 +1,4 @@
+import itertools
 from collections.abc import Sequence
 
 import numpy as np
@@ -129,7 +130,7 @@ def linear_segments(
             np.concatenate(
                 [
                     linear_segment(prev_point, next_point, points_per_part, endpoint=False)
-                    for prev_point, next_point in zip(current_values, current_values[1:], strict=False)
+                    for prev_point, next_point in itertools.pairwise(current_values)
                 ],
             ),
             [current_values[-1]] * ((points_count - 1) % (len(current_values) - 1)),
@@ -153,7 +154,7 @@ def half_sine_segments(
             np.concatenate(
                 [
                     half_sine_segment(prev_point, next_point, points_per_part, endpoint=False)
-                    for prev_point, next_point in zip(current_values, current_values[1:], strict=False)
+                    for prev_point, next_point in itertools.pairwise(current_values)
                 ],
             ),
             [current_values[-1]] * ((points_count - 1) % (len(current_values) - 1)),
@@ -177,7 +178,7 @@ def quarter_sine_segments(
             np.concatenate(
                 [
                     quarter_sine_segment(prev_point, next_point, points_per_part, endpoint=False)
-                    for prev_point, next_point in zip(current_values, current_values[1:], strict=False)
+                    for prev_point, next_point in itertools.pairwise(current_values)
                 ],
             ),
             [current_values[-1]] * ((points_count - 1) % (len(current_values) - 1)),

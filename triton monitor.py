@@ -254,18 +254,18 @@ class MainWindow(QMainWindow):
             super().closeEvent(event)
 
     @Slot(dict)
-    def on_status_received(self, data: dict[str, bool | None]) -> None:
+    def on_status_received(self, data: dict[str, bool | Quantity | None]) -> None:
         self.status_panel.display(data)
 
     @Slot(dict)
-    def on_pressures_received(self, data: dict[str, bool | None]) -> None:
+    def on_pressures_received(self, data: dict[str, bool | Quantity | None]) -> None:
         self.pressures_panel.display(data)
 
     @Slot(list, dict)
     def on_thermometry_received(
         self,
         sensors: list[dict[str, float | str | bool | datetime]],
-        heaters: dict[str, bool | None],
+        heaters: dict[str, bool | Quantity | None],
     ) -> None:
         self.heaters_panel.display(heaters)
         self.sensors_table.display(sensors)

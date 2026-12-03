@@ -292,7 +292,9 @@ class IVCurveStepScanMeasurement(Process):
             number_of_channels: int = task_adc.number_of_channels
             to_read: int = self.points * self.averaging
             total_read: int = 0
-            data: NDArray[np.double] = np.empty((number_of_channels, task_adc.timing.samp_quant_samp_per_chan), dtype=np.double)
+            data: NDArray[np.double] = np.empty(
+                (number_of_channels, task_adc.timing.samp_quant_samp_per_chan), dtype=np.double
+            )
 
             def reading_task_callback(
                 _task_idx: int,

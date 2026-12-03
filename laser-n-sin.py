@@ -760,7 +760,8 @@ $time""")
                 os.path.join(
                     self.settings.value("saveDirectory", "", str),
                     f"bias = {self.spin_source_current.text()}, "
-                    f"bias = {self.spin_source_voltage.text()}, " * (not all_lines)
+                    f"bias = {self.spin_source_voltage.text()}, "
+                    * (not all_lines)
                     + f"pulse width = {self.spin_g_pulse_width.text()}, "
                     f"pulse height = {self.spin_g_voltage.text()}, "
                     f"averaging = {self.v_to_average.shape[1]}"

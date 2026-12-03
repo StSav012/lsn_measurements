@@ -162,7 +162,7 @@ class GUI(QMainWindow):
             self.combo_channel.setText(self.settings.value("channel", self.combo_channel.currentText(), str))
         self.spin_sample_rate.setValue(self.settings.value("sampleRate", 32678.0, float))
         self.spin_scale.setValue(self.settings.value("voltageScale", 100.0, float))
-        self.check_power_or_magnitude.setChecked(self.settings.value("powerUnits", True, bool))  # noqa: FBT003
+        self.check_power_or_magnitude.setChecked(self.settings.value("powerUnits", True, bool))
         with suppress(ValueError):
             # `ValueError` might occur when there is no such item present
             self.combo_welch_window.setValue(self.settings.value("welchWindow", "hann", str))
@@ -223,9 +223,10 @@ class App(GUI):
         self.spin_display_time_span.valueChanged.connect(self.on_spin_display_time_span_value_changed)
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        if silent_alive(self.measurement):
-            self.measurement.stop()
-        clear_queue_after_process(self.measurement, self.results_queue)
+        if (measurement := self.measurement) is not None:
+            if silent_alive(measurement):
+                measurement.stop()
+            clear_queue_after_process(measurement, self.results_queue)
         return super().closeEvent(event)
 
     @Slot(bool)
@@ -287,14 +288,16 @@ class App(GUI):
             self.combo_channel.value(),
             sample_rate=self.spin_sample_rate.value(),
         )
-        self.measurement.start()
+        if (measurement := self.measurement) is not None:
+            measurement.start()
 
     @Slot()
     def on_button_stop_clicked(self) -> None:
-        if silent_alive(self.measurement):
-            self.measurement.stop()
-        clear_queue_after_process(self.measurement, self.results_queue)
-        self.measurement = None
+        if (measurement := self.measurement) is not None:
+            if silent_alive(measurement):
+                measurement.stop()
+            clear_queue_after_process(measurement, self.results_queue)
+            self.measurement = None
         self.timer.stop()
         super().on_button_stop_clicked()
 
@@ -346,6 +349,7 @@ class App(GUI):
 if __name__ == "__main__":
     app: QApplication = QApplication(sys.argv)
     if QT5:
+        # noinspection unresolved-references
         QApplication.setAttribute(Qt.ApplicationAttribute.AA_UseHighDpiPixmaps)
     window: App = App()
     window.show()

@@ -251,10 +251,12 @@ class LauncherWindow(tk.Tk):
         self.sample_status.grid(row=1, column=0, sticky="ew", pady=(0, 4))
 
         self.config_canvas: tk.Canvas = tk.Canvas(main_frame, highlightthickness=0)
-        config_scrollbar: ttk.Scrollbar = ttk.Scrollbar(main_frame, orient="vertical", command=self.config_canvas.yview)
-        self.config_canvas.configure(yscrollcommand=config_scrollbar.set)
+        self.config_scrollbar: ttk.Scrollbar = ttk.Scrollbar(
+            main_frame, orient="vertical", command=self.config_canvas.yview
+        )
+        self.config_canvas.configure(yscrollcommand=self.config_scrollbar.set)
         self.config_canvas.grid(row=2, column=0, sticky="nsew")
-        config_scrollbar.grid(row=2, column=1, sticky="ns")
+        self.config_scrollbar.grid(row=2, column=1, sticky="ns")
         self.config_widget: ttk.Frame = ttk.Frame(self.config_canvas)
         self._config_canvas_window: int = self.config_canvas.create_window(
             (0, 0), window=self.config_widget, anchor="nw"
@@ -290,6 +292,8 @@ class LauncherWindow(tk.Tk):
         self.start_button.pack(side="left", padx=(0, 6))
         self.stop_button: ttk.Button = ttk.Button(button_frame, text="Stop", command=self.stop_script, state="disabled")
         self.stop_button.pack(side="left")
+        self.clear_output_button: ttk.Button = ttk.Button(button_frame, text="Clear output", command=self.clear_output)
+        self.clear_output_button.pack(side="left", padx=(6, 0))
 
         terminal_frame: ttk.Frame = ttk.Frame(main_frame)
         terminal_frame.grid(row=4, column=0, sticky="nsew")
@@ -324,6 +328,14 @@ class LauncherWindow(tk.Tk):
 
     def _resize_config_content(self, event: tk.Event[tk.Misc]) -> None:
         self.config_canvas.itemconfigure(self._config_canvas_window, width=event.width)
+
+    def _set_sample_configuration_enabled(self, enabled: bool) -> None:
+        state: str = "normal" if enabled else "disabled"
+        self.sample_combo.configure(state=state)
+        self.config_canvas.configure(state=state)
+        self.config_scrollbar.configure(state=state)
+        for value_combo in self.config_value_inputs.values():
+            value_combo.configure(state=state)
 
     def _scroll_configuration(self, event: tk.Event[tk.Misc]) -> None:
         if self.config_canvas.winfo_exists():
@@ -596,6 +608,7 @@ class LauncherWindow(tk.Tk):
             self._update_script_command()
             return
         self.process = process
+        self._set_sample_configuration_enabled(False)
         self.stop_button.configure(state="normal")
         self.title(f"Measurement Launcher — {name}")
         self.after(40, self._poll_process)
@@ -613,6 +626,7 @@ class LauncherWindow(tk.Tk):
             self._append_terminal(f"\nProcess {event} with return code {return_code}.\n")
             self.process = None
             self.stop_button.configure(state="disabled")
+            self._set_sample_configuration_enabled(True)
             self.title("Measurement Launcher")
             self._update_script_command()
             if self._close_requested:
@@ -624,6 +638,11 @@ class LauncherWindow(tk.Tk):
         self.terminal.configure(state="normal")
         self.terminal.insert("end", text)
         self.terminal.see("end")
+        self.terminal.configure(state="disabled")
+
+    def clear_output(self) -> None:
+        self.terminal.configure(state="normal")
+        self.terminal.delete("1.0", "end")
         self.terminal.configure(state="disabled")
 
     def stop_script(self) -> None:

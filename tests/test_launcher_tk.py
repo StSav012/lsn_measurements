@@ -5,6 +5,8 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 from launcher.configuration import (
     load_sample_value_histories,
@@ -115,6 +117,37 @@ class SettingsCompatibilityTest(unittest.TestCase):
     def test_treeview_bounds_accept_tuple_and_string_results(self) -> None:
         self.assertEqual(parse_treeview_bounds((12, 24, 180, 32)), (12, 24, 180, 32))
         self.assertEqual(parse_treeview_bounds("12 24 180 32"), (12, 24, 180, 32))
+
+    def test_sample_and_configuration_controls_follow_running_state(self) -> None:
+        window = SimpleNamespace(
+            sample_combo=Mock(),
+            config_canvas=Mock(),
+            config_scrollbar=Mock(),
+            config_value_inputs={("section", "parameter"): Mock()},
+        )
+
+        LauncherWindow._set_sample_configuration_enabled(window, False)
+        LauncherWindow._set_sample_configuration_enabled(window, True)
+
+        for widget in (
+            window.sample_combo,
+            window.config_canvas,
+            window.config_scrollbar,
+            *window.config_value_inputs.values(),
+        ):
+            self.assertEqual([call.kwargs["state"] for call in widget.configure.call_args_list], ["disabled", "normal"])
+
+    def test_clear_output_empties_terminal_and_restores_read_only_state(self) -> None:
+        terminal = Mock()
+        window = SimpleNamespace(terminal=terminal)
+
+        LauncherWindow.clear_output(window)
+
+        self.assertEqual(
+            terminal.configure.call_args_list,
+            [unittest.mock.call(state="normal"), unittest.mock.call(state="disabled")],
+        )
+        terminal.delete.assert_called_once_with("1.0", "end")
 
 
 class ScriptListModelTest(unittest.TestCase):

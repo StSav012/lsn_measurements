@@ -342,6 +342,7 @@ class LauncherWindow(QMainWindow):
         self.path_warning_label.setVisible(False)
         self.start_button: QPushButton = QPushButton(self.tr("Start"), self)
         self.stop_button: QPushButton = QPushButton(self.tr("Stop"), self)
+        self.clear_output_button: QPushButton = QPushButton(self.tr("Clear output"), self)
         self.start_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaPlay))
         self.stop_button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_MediaStop))
         self.stop_button.setEnabled(False)
@@ -393,6 +394,7 @@ class LauncherWindow(QMainWindow):
         button_layout: QHBoxLayout = QHBoxLayout()
         button_layout.addWidget(self.start_button)
         button_layout.addWidget(self.stop_button)
+        button_layout.addWidget(self.clear_output_button)
         button_layout.addStretch()
         script_layout.addLayout(button_layout)
         main_layout.addWidget(script_box)
@@ -450,6 +452,7 @@ class LauncherWindow(QMainWindow):
         self.script_button.clicked.connect(self.edit_scripts)
         self.start_button.clicked.connect(self.start_script)
         self.stop_button.clicked.connect(self.stop_script)
+        self.clear_output_button.clicked.connect(self.clear_output)
 
     def _setting_int(self, key: str, default: int) -> int:
         try:
@@ -706,6 +709,10 @@ class LauncherWindow(QMainWindow):
             path.is_dir() and (path / "__main__.py").is_file()
         )
 
+    def _set_sample_configuration_enabled(self, enabled: bool) -> None:
+        self.sample_combo.setEnabled(enabled)
+        self.config_scroll.setEnabled(enabled)
+
     @Slot()
     def edit_scripts(self) -> None:
         dialog: ScriptEditorDialog = ScriptEditorDialog(self.script_model, self.settings, self)
@@ -754,6 +761,7 @@ class LauncherWindow(QMainWindow):
             return
 
         self.start_button.setEnabled(False)
+        self._set_sample_configuration_enabled(False)
         self.stop_button.setEnabled(False)
         command: str = shlex.join([sys.executable, *arguments])
         self._append_terminal(f"\n$ {command}\n")
@@ -780,6 +788,10 @@ class LauncherWindow(QMainWindow):
         self.terminal.setTextCursor(cursor)
         self.terminal.ensureCursorVisible()
 
+    @Slot()
+    def clear_output(self) -> None:
+        self.terminal.clear()
+
     @Slot(int, QProcess.ExitStatus)
     def process_finished(self, return_code: int, exit_status: QProcess.ExitStatus) -> None:
         self.read_process_output()
@@ -788,6 +800,7 @@ class LauncherWindow(QMainWindow):
             self.tr("\nProcess {event} with return code {code}.\n").format(event=event, code=return_code)
         )
         self.stop_button.setEnabled(False)
+        self._set_sample_configuration_enabled(True)
         self.setWindowTitle(self.tr("Measurement Launcher"))
         self._update_script_command()
 
@@ -798,6 +811,7 @@ class LauncherWindow(QMainWindow):
                 self.tr("\nProcess failed to start: {error}.\n").format(error=self.process.errorString())
             )
             self.stop_button.setEnabled(False)
+            self._set_sample_configuration_enabled(True)
             self.setWindowTitle(self.tr("Measurement Launcher"))
             self._update_script_command()
 

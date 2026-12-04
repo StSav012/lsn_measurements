@@ -411,6 +411,31 @@ class LauncherProcessTest(unittest.TestCase):
         self.assertEqual(stop_state_on_start, [True])
         self.assertFalse(window.stop_button.isEnabled())
 
+    def test_sample_and_configuration_controls_are_disabled_while_running(self) -> None:
+        script: str = "import time\ntime.sleep(0.5)\n"
+        window: LauncherWindow = self._window_with_script_path(str(self._write_script(script)))
+        self.addCleanup(window.close)
+
+        window.start_script()
+
+        self.assertFalse(window.start_button.isEnabled())
+        self.assertFalse(window.sample_combo.isEnabled())
+        self.assertFalse(window.config_scroll.isEnabled())
+        self.assertFalse(window.config_value_inputs[("circuitry", "voltage gain")].isEnabled())
+        self._run_until_finished(window)
+        self.assertTrue(window.sample_combo.isEnabled())
+        self.assertTrue(window.config_scroll.isEnabled())
+        self.assertTrue(window.config_value_inputs[("circuitry", "voltage gain")].isEnabled())
+
+    def test_clear_output_button_clears_the_terminal(self) -> None:
+        window: LauncherWindow = self._window_with_script_path(str(self._write_script("pass")))
+        self.addCleanup(window.close)
+        window._append_terminal("old output")
+
+        window.clear_output_button.click()
+
+        self.assertEqual(window.terminal.toPlainText(), "")
+
     def test_loaded_package_list_shows_versions_and_omits_standard_and_private_packages(self) -> None:
         window: LauncherWindow = self
         self.addCleanup(window.close)
